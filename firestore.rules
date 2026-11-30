@@ -89,9 +89,12 @@ service cloud.firestore {
     }
 
     function validVisitCreation(visit) {
-      let fields = ['customerId', 'customerName', 'workerId', 'workerName', 'status',
-                    'address', 'note', 'preferredAt', 'createdAt', 'updatedAt'];
-      return visit.keys().hasAll(fields) && visit.keys().hasOnly(fields) &&
+      let requiredFields = ['customerId', 'customerName', 'workerId', 'workerName', 'status',
+                            'address', 'note', 'preferredAt', 'createdAt', 'updatedAt'];
+      let allAllowedFields = ['customerId', 'customerName', 'workerId', 'workerName', 'status',
+                              'address', 'note', 'preferredAt', 'createdAt', 'updatedAt',
+                              'latitude', 'longitude', 'imageUrl', 'imageUrls'];
+      return visit.keys().hasAll(requiredFields) && visit.keys().hasOnly(allAllowedFields) &&
              visit.customerId == request.auth.uid &&
              visit.workerId is string && visit.workerId.matches('[^/]+') &&
              visit.workerId != visit.customerId && visit.status == 'requested' &&

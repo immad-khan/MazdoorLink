@@ -22,12 +22,20 @@ class VisitDraft {
     required String address,
     required this.preferredAt,
     String note = '',
+    this.latitude,
+    this.longitude,
+    this.imageUrl,
+    this.imageUrls = const [],
   }) : address = address.trim(),
        note = note.trim();
 
   final String address;
   final DateTime preferredAt;
   final String note;
+  final double? latitude;
+  final double? longitude;
+  final String? imageUrl;
+  final List<String> imageUrls;
 
   static bool validAddress(String address) =>
       address.trim().isNotEmpty && address.trim().length <= maxAddressLength;
@@ -51,6 +59,10 @@ class VisitRequest {
     required this.preferredAt,
     required this.note,
     required this.status,
+    this.latitude,
+    this.longitude,
+    this.imageUrl,
+    this.imageUrls = const [],
   });
 
   final String id;
@@ -60,4 +72,8 @@ class VisitRequest {
   final DateTime preferredAt;
   final String note;
   final VisitStatus status;
+  final double? latitude;
+  final double? longitude;
+  final String? imageUrl;
+  final List<String> imageUrls;
 }

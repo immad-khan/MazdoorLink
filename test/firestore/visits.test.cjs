@@ -25,7 +25,7 @@ const {
 setLogLevel('silent');
 
 let environment;
-const approved = { role: 'worker', status: 'approved', category: 'plumber' };
+const approved = { role: 'worker', status: 'approved', category: 'plumber', isOnline: true };
 const projectId = 'demo-mazdoorlink-visits';
 
 before(async () => {
@@ -46,8 +46,9 @@ beforeEach(async () => {
       customer: { name: 'Customer', role: 'customer' },
       stranger: { name: 'Other customer', role: 'customer' },
       admin: { name: 'Admin', role: 'admin' },
-      worker: { ...approved, name: 'Worker', isOnline: false },
-      otherWorker: { name: 'Other worker', role: 'customer', roles: ['customer', 'worker'], workerStatus: 'approved', category: 'electrician' },
+      worker: { ...approved, name: 'Worker', isOnline: true },
+      offlineWorker: { ...approved, name: 'Offline worker', isOnline: false },
+      otherWorker: { name: 'Other worker', role: 'customer', roles: ['customer', 'worker'], workerStatus: 'approved', category: 'electrician', isOnline: true },
       pending: { name: 'Pending', role: 'worker', status: 'pending' },
       paused: { ...approved, name: 'Paused', acceptsVisits: false },
       suspended: { ...approved, name: 'Suspended', status: 'suspended', workerStatus: 'approved' },
@@ -74,6 +75,9 @@ const payload = (overrides = {}) => ({
   preferredAt: Timestamp.fromMillis(Date.now() + 60 * 60 * 1000),
   note: 'The sink is leaking.',
   status: 'requested',
+  visitFee: 500,
+  paymentMethod: 'Cash',
+  paymentStatus: 'pending',
   createdAt: serverTimestamp(),
   updatedAt: serverTimestamp(),
   ...overrides,
@@ -85,20 +89,26 @@ async function myVisits(uid, field) {
   return getDocs(query(collection(db(uid), 'visit_requests'), where(field, '==', uid), orderBy('createdAt', 'desc')));
 }
 
-test('a customer can book an offline worker and only those participants can see it', async () => {
+test('a customer can book an online worker and only participants or admin can see it', async () => {
   await assertSucceeds(setDoc(visitRef('customer'), payload()));
   assert.equal((await assertSucceeds(getDoc(visitRef('worker')))).data().workerId, 'worker');
   assert.equal((await assertSucceeds(myVisits('customer', 'customerId'))).size, 1);
   assert.equal((await assertSucceeds(myVisits('worker', 'workerId'))).size, 1);
   assert.equal((await assertSucceeds(myVisits('otherWorker', 'workerId'))).size, 0);
   await assertFails(getDoc(visitRef('otherWorker')));
-  await assertFails(getDoc(visitRef('admin')));
+  await assertSucceeds(getDoc(visitRef('admin')));
   await assertFails(getDoc(visitRef(null)));
   await assertFails(getDocs(collection(db('customer'), 'visit_requests')));
 });
 
-test('cannot request yourself, an unapproved, paused or suspended worker, or impersonate a customer', async () => {
-  for (const [workerId, workerName] of [['customer', 'Customer'], ['pending', 'Pending'], ['paused', 'Paused'], ['suspended', 'Suspended']]) {
+test('cannot request yourself, an offline, unapproved, paused or suspended worker, or impersonate a customer', async () => {
+  for (const [workerId, workerName] of [
+    ['customer', 'Customer'],
+    ['offlineWorker', 'Offline worker'],
+    ['pending', 'Pending'],
+    ['paused', 'Paused'],
+    ['suspended', 'Suspended'],
+  ]) {
     await assertFails(setDoc(visitRef('customer'), payload({ workerId, workerName })));
   }
   await assertFails(setDoc(visitRef('stranger'), payload()));
@@ -106,25 +116,37 @@ test('cannot request yourself, an unapproved, paused or suspended worker, or imp
   await assertSucceeds(setDoc(visitRef('customer'), payload({ workerId: 'otherWorker', workerName: 'Other worker' })));
 });
 
-test('requests require a future time and an address and cannot contain financial fields', async () => {
+test('requests require Rs. 500 visitFee, future time, address, and valid paymentMethod', async () => {
   for (const fields of [
-    { price: 100 }, { status: 'accepted' }, { address: '  ' }, { note: 'x'.repeat(501) },
+    { price: 100 }, { visitFee: 0 }, { visitFee: 1000 }, { paymentMethod: 'Bitcoin' },
+    { paymentStatus: 'paid' }, { status: 'accepted' }, { address: '  ' }, { note: 'x'.repeat(501) },
     { customerName: 'Spoofed name' }, { preferredAt: Timestamp.fromMillis(1) },
   ]) {
     await assertFails(setDoc(visitRef('customer'), payload(fields)));
   }
-  await assertSucceeds(setDoc(visitRef('customer'), payload({ note: '' })));
+  await assertSucceeds(setDoc(visitRef('customer'), payload({ note: '', paymentMethod: 'Safepay' })));
 });
 
-test('only the assigned worker can accept and complete; details cannot be changed', async () => {
-  await assertSucceeds(setDoc(visitRef('customer'), payload()));
+test('only the assigned worker can accept and complete; customer can pay accepted Safepay visit', async () => {
+  await assertSucceeds(setDoc(visitRef('customer'), payload({ paymentMethod: 'Safepay' })));
   await assertFails(change('otherWorker', 'accepted'));
   await assertFails(change('customer', 'accepted'));
   await assertFails(change('worker', 'completed'));
   await assertFails(change('worker', 'accepted', { address: 'Changed' }));
   await assertSucceeds(change('worker', 'accepted'));
+  await assertSucceeds(updateDoc(visitRef('customer'), {
+    paymentStatus: 'paid',
+    paymentMethod: 'Safepay',
+    paidAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  }));
   await assertFails(change('customer', 'completed'));
-  await assertSucceeds(change('worker', 'completed'));
+  await assertSucceeds(updateDoc(visitRef('worker'), {
+    status: 'completed',
+    paymentStatus: 'paid',
+    completedAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  }));
   await assertFails(change('worker', 'accepted'));
   await assertFails(change('customer', 'cancelled'));
   assert.equal((await assertSucceeds(getDoc(doc(db('customer'), 'jobs', 'existing-job')))).data().status, 'accepted');

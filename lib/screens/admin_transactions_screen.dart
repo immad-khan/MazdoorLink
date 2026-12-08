@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:intl/intl.dart';
 import '../app_state.dart';
-import 'mazdoor_flow.dart';
+import '../data/mock_data.dart' show kVisitFeePkr;
 
 class AdminTransactionsScreen extends StatefulWidget {
   const AdminTransactionsScreen({super.key});
@@ -99,88 +99,123 @@ class _AdminTransactionsScreenState extends State<AdminTransactionsScreen> {
           ),
         ),
 
-        // Stream from 'jobs' collection
+        // Stream from 'jobs' and 'visit_requests' collections
         Expanded(
           child: StreamBuilder<QuerySnapshot>(
             stream: FirebaseFirestore.instance
                 .collection('jobs')
                 .orderBy('createdAt', descending: true)
                 .snapshots(),
-            builder: (context, snapshot) {
-              if (snapshot.hasError) {
-                return Center(
-                  child: Text(
-                    isUrdu ? 'ڈیٹا لوڈ کرنے میں غلطی' : 'Error loading transactions: ${snapshot.error}',
-                  ),
-                );
-              }
-              if (snapshot.connectionState == ConnectionState.waiting) {
-                return const Center(child: CircularProgressIndicator(color: Color(0xFF006B5E)));
-              }
-
-              final allDocs = snapshot.data?.docs ?? [];
-              // Filter completed or paid jobs
-              final paidJobs = allDocs.where((doc) {
-                final data = doc.data() as Map<String, dynamic>;
-                final status = data['status']?.toString().toLowerCase() ?? '';
-                final payStatus = data['paymentStatus']?.toString().toLowerCase() ?? '';
-                final isPaidOrCompleted = status == 'completed' ||
-                    payStatus == 'paid' ||
-                    data['paidAt'] != null ||
-                    data['customerMarkedPaidAt'] != null;
-
-                if (!isPaidOrCompleted) return false;
-
-                if (_customerPaymentQuery.isEmpty) return true;
-
-                final cName = (data['customerName']?.toString() ?? '').toLowerCase();
-                final wName = (data['workerName']?.toString() ?? '').toLowerCase();
-                final descEn = (data['descriptionEn']?.toString() ?? '').toLowerCase();
-                final cat = (data['categoryKey']?.toString() ?? '').toLowerCase();
-
-                return cName.contains(_customerPaymentQuery) ||
-                    wName.contains(_customerPaymentQuery) ||
-                    descEn.contains(_customerPaymentQuery) ||
-                    cat.contains(_customerPaymentQuery);
-              }).toList();
-
-              if (paidJobs.isEmpty) {
-                return Center(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(Icons.receipt_long_outlined, size: 64, color: Colors.grey.shade400),
-                      const SizedBox(height: 12),
-                      Text(
-                        isUrdu ? 'کوئی ٹرانزیکشن نہیں ملی' : 'No customer payment transactions found.',
-                        style: TextStyle(fontSize: 15, color: Colors.grey.shade600),
+            builder: (context, jobsSnap) {
+              return StreamBuilder<QuerySnapshot>(
+                stream: FirebaseFirestore.instance
+                    .collection('visit_requests')
+                    .orderBy('createdAt', descending: true)
+                    .snapshots(),
+                builder: (context, visitsSnap) {
+                  if (jobsSnap.hasError) {
+                    return Center(
+                      child: Text(
+                        isUrdu ? 'ڈیٹا لوڈ کرنے میں غلطی' : 'Error loading transactions: ${jobsSnap.error}',
                       ),
-                    ],
-                  ),
-                );
-              }
-
-              double totalVolume = 0;
-              for (final d in paidJobs) {
-                final data = d.data() as Map<String, dynamic>;
-                final price = (data['price'] as num?)?.toDouble() ?? 0;
-                final tip = (data['tipAmount'] as num?)?.toDouble() ?? 0;
-                totalVolume += (price + tip);
-              }
-
-              return ListView.builder(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-                itemCount: paidJobs.length + 1,
-                itemBuilder: (context, index) {
-                  if (index == 0) {
-                    return _buildPaymentsSummaryCard(paidJobs.length, totalVolume, isUrdu);
+                    );
+                  }
+                  if (jobsSnap.connectionState == ConnectionState.waiting && !jobsSnap.hasData) {
+                    return const Center(child: CircularProgressIndicator(color: Color(0xFF006B5E)));
                   }
 
-                  final doc = paidJobs[index - 1];
-                  final job = doc.data() as Map<String, dynamic>;
-                  final jobId = doc.id;
+                  final List<({String id, Map<String, dynamic> data})> paidItems = [];
 
-                  return _buildCustomerPaymentItem(context, job, jobId, isUrdu);
+                  for (final doc in jobsSnap.data?.docs ?? const []) {
+                    final data = doc.data() as Map<String, dynamic>;
+                    final status = data['status']?.toString().toLowerCase() ?? '';
+                    final payStatus = data['paymentStatus']?.toString().toLowerCase() ?? '';
+                    final isPaidOrCompleted = status == 'completed' ||
+                        payStatus == 'paid' ||
+                        data['paidAt'] != null ||
+                        data['customerMarkedPaidAt'] != null;
+                    if (!isPaidOrCompleted) continue;
+                    paidItems.add((id: doc.id, data: data));
+                  }
+
+                  for (final doc in visitsSnap.data?.docs ?? const []) {
+                    final raw = doc.data() as Map<String, dynamic>;
+                    final status = raw['status']?.toString().toLowerCase() ?? '';
+                    final payStatus = raw['paymentStatus']?.toString().toLowerCase() ?? '';
+                    if (status != 'completed' && payStatus != 'paid' && raw['paidAt'] == null) {
+                      continue;
+                    }
+                    final fee = (raw['visitFee'] as num?)?.toDouble() ?? kVisitFeePkr;
+                    paidItems.add((
+                      id: doc.id,
+                      data: {
+                        ...raw,
+                        'descriptionEn': 'Inspection Visit (Rs. ${fee.toInt()})',
+                        'descriptionUr': 'معائنہ وزٹ (${fee.toInt()} روپے)',
+                        'price': fee,
+                        'tipAmount': 0.0,
+                        'locationAddress': raw['address'] ?? '',
+                        'paymentMethod': raw['paymentMethod'] ?? 'Cash',
+                      },
+                    ));
+                  }
+
+                  final filtered = paidItems.where((item) {
+                    if (_customerPaymentQuery.isEmpty) return true;
+                    final data = item.data;
+                    final cName = (data['customerName']?.toString() ?? '').toLowerCase();
+                    final wName = (data['workerName']?.toString() ?? '').toLowerCase();
+                    final descEn = (data['descriptionEn']?.toString() ?? '').toLowerCase();
+                    final cat = (data['categoryKey']?.toString() ?? '').toLowerCase();
+                    return cName.contains(_customerPaymentQuery) ||
+                        wName.contains(_customerPaymentQuery) ||
+                        descEn.contains(_customerPaymentQuery) ||
+                        cat.contains(_customerPaymentQuery);
+                  }).toList();
+
+                  filtered.sort((a, b) {
+                    final aTs = (a.data['completedAt'] ?? a.data['paidAt'] ?? a.data['createdAt']) as Timestamp?;
+                    final bTs = (b.data['completedAt'] ?? b.data['paidAt'] ?? b.data['createdAt']) as Timestamp?;
+                    if (aTs == null && bTs == null) return 0;
+                    if (aTs == null) return 1;
+                    if (bTs == null) return -1;
+                    return bTs.compareTo(aTs);
+                  });
+
+                  if (filtered.isEmpty) {
+                    return Center(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(Icons.receipt_long_outlined, size: 64, color: Colors.grey.shade400),
+                          const SizedBox(height: 12),
+                          Text(
+                            isUrdu ? 'کوئی ٹرانزیکشن نہیں ملی' : 'No customer payment transactions found.',
+                            style: TextStyle(fontSize: 15, color: Colors.grey.shade600),
+                          ),
+                        ],
+                      ),
+                    );
+                  }
+
+                  double totalVolume = 0;
+                  for (final item in filtered) {
+                    final price = (item.data['price'] as num?)?.toDouble() ?? 0;
+                    final tip = (item.data['tipAmount'] as num?)?.toDouble() ?? 0;
+                    totalVolume += (price + tip);
+                  }
+
+                  return ListView.builder(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+                    itemCount: filtered.length + 1,
+                    itemBuilder: (context, index) {
+                      if (index == 0) {
+                        return _buildPaymentsSummaryCard(filtered.length, totalVolume, isUrdu);
+                      }
+                      final entry = filtered[index - 1];
+                      return _buildCustomerPaymentItem(context, entry.data, entry.id, isUrdu);
+                    },
+                  );
                 },
               );
             },

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import '../data/mock_data.dart' show kVisitFeePkr;
 
 class JobsTab extends StatefulWidget {
   const JobsTab({super.key});
@@ -37,43 +38,78 @@ class _JobsTabState extends State<JobsTab> {
               .orderBy('createdAt', descending: true)
               .snapshots(),
           builder: (context, snapshot) {
-            if (snapshot.hasError) {
-              return const Center(child: Text('Error loading jobs'));
-            }
-            if (snapshot.connectionState == ConnectionState.waiting) {
-              return const Center(child: CircularProgressIndicator());
-            }
-            final allDocs = snapshot.data?.docs ?? [];
-            final ongoingJobs = allDocs.where((doc) {
-              final data = doc.data() as Map<String, dynamic>;
-              final st = data['status']?.toString();
-              return st != 'completed' &&
-                  st != 'scheduled' &&
-                  st != 'rejected' &&
-                  st != 'cancelled' &&
-                  st != 'arrival_declined';
-            }).toList();
-            final scheduledJobs = allDocs.where((doc) {
-              final data = doc.data() as Map<String, dynamic>;
-              return data['status'] == 'scheduled';
-            }).toList();
-            final completedJobs = allDocs.where((doc) {
-              final data = doc.data() as Map<String, dynamic>;
-              return data['status'] == 'completed';
-            }).toList();
-            final cancelledJobs = allDocs.where((doc) {
-              final data = doc.data() as Map<String, dynamic>;
-              final st = data['status']?.toString();
-              return st == 'cancelled' || st == 'rejected' || st == 'arrival_declined';
-            }).toList();
+            return StreamBuilder<QuerySnapshot>(
+              stream: FirebaseFirestore.instance
+                  .collection('visit_requests')
+                  .orderBy('createdAt', descending: true)
+                  .snapshots(),
+              builder: (context, visitsSnap) {
+                if (snapshot.hasError) {
+                  return const Center(child: Text('Error loading jobs'));
+                }
+                if (snapshot.connectionState == ConnectionState.waiting && !snapshot.hasData) {
+                  return const Center(child: CircularProgressIndicator());
+                }
 
-            return TabBarView(
-              children: [
-                _buildJobsList(context, ongoingJobs),
-                _buildJobsList(context, scheduledJobs),
-                _buildJobsList(context, completedJobs),
-                _buildJobsList(context, cancelledJobs),
-              ],
+                final allItems = <Map<String, dynamic>>[
+                  for (final doc in snapshot.data?.docs ?? const [])
+                    doc.data() as Map<String, dynamic>,
+                  for (final doc in visitsSnap.data?.docs ?? const [])
+                    () {
+                      final raw = doc.data() as Map<String, dynamic>;
+                      final fee = (raw['visitFee'] as num?)?.toDouble() ?? kVisitFeePkr;
+                      final cat = raw['categoryKey']?.toString() ?? '';
+                      return <String, dynamic>{
+                        ...raw,
+                        'descriptionEn': cat.isEmpty
+                            ? 'Inspection Visit'
+                            : 'Inspection Visit (${cat[0].toUpperCase()}${cat.substring(1)})',
+                        'price': fee,
+                      };
+                    }(),
+                ];
+
+                allItems.sort((a, b) {
+                  final aTs = a['createdAt'] as Timestamp?;
+                  final bTs = b['createdAt'] as Timestamp?;
+                  if (aTs == null && bTs == null) return 0;
+                  if (aTs == null) return 1;
+                  if (bTs == null) return -1;
+                  return bTs.compareTo(aTs);
+                });
+
+                final ongoingJobs = allItems.where((data) {
+                  final st = data['status']?.toString();
+                  return st != 'completed' &&
+                      st != 'scheduled' &&
+                      st != 'rejected' &&
+                      st != 'declined' &&
+                      st != 'cancelled' &&
+                      st != 'arrival_declined';
+                }).toList();
+                final scheduledJobs = allItems.where((data) {
+                  return data['status'] == 'scheduled';
+                }).toList();
+                final completedJobs = allItems.where((data) {
+                  return data['status'] == 'completed';
+                }).toList();
+                final cancelledJobs = allItems.where((data) {
+                  final st = data['status']?.toString();
+                  return st == 'cancelled' ||
+                      st == 'rejected' ||
+                      st == 'declined' ||
+                      st == 'arrival_declined';
+                }).toList();
+
+                return TabBarView(
+                  children: [
+                    _buildJobsList(context, ongoingJobs),
+                    _buildJobsList(context, scheduledJobs),
+                    _buildJobsList(context, completedJobs),
+                    _buildJobsList(context, cancelledJobs),
+                  ],
+                );
+              },
             );
           },
         ),
@@ -81,7 +117,7 @@ class _JobsTabState extends State<JobsTab> {
     );
   }
 
-  Widget _buildJobsList(BuildContext context, List<QueryDocumentSnapshot> docs) {
+  Widget _buildJobsList(BuildContext context, List<Map<String, dynamic>> docs) {
     if (docs.isEmpty) {
       return const Center(child: Text('No jobs found.'));
     }
@@ -89,11 +125,11 @@ class _JobsTabState extends State<JobsTab> {
       padding: const EdgeInsets.all(20),
       itemCount: docs.length,
       itemBuilder: (context, index) {
-        final job = docs[index].data() as Map<String, dynamic>;
+        final job = docs[index];
         final status = job['status']?.toString() ?? '';
         final isCompleted = status == 'completed';
         final isScheduled = status == 'scheduled';
-        final isCancelled = status == 'cancelled' || status == 'rejected' || status == 'arrival_declined';
+        final isCancelled = status == 'cancelled' || status == 'rejected' || status == 'declined' || status == 'arrival_declined';
         final title = job['descriptionEn']?.toString() ?? job['descriptionUr']?.toString() ?? 'Service';
         final worker = job['workerName']?.toString() ?? 'Unknown';
         final customer = job['customerName']?.toString() ?? 'Unknown';
@@ -174,9 +210,11 @@ class _JobsTabState extends State<JobsTab> {
     switch (status) {
       case 'completed': return 'Completed';
       case 'accepted': return 'Ongoing';
+      case 'requested': return 'Requested';
       case 'scheduled': return 'Scheduled';
       case 'pending': return 'Pending';
       case 'rejected': return 'Rejected';
+      case 'declined': return 'Declined';
       case 'cancelled': return 'Cancelled';
       case 'arrival_declined': return 'Arrival Declined';
       default: return status;

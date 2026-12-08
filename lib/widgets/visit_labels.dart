@@ -20,8 +20,8 @@ String visitErrorMessage(BuildContext context, VisitException error) =>
       ),
       VisitFailure.workerUnavailable => bilingual(
         context,
-        'This worker is no longer accepting visits.',
-        'یہ ورکر اب معائنے کی درخواستیں نہیں لے رہا۔',
+        'This worker is currently offline or not accepting visits.',
+        'یہ ورکر اس وقت آف لائن ہے یا معائنے کی درخواستیں نہیں لے رہا۔',
       ),
       VisitFailure.invalidDetails => bilingual(
         context,

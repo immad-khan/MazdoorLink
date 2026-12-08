@@ -1,3 +1,5 @@
+import 'mock_data.dart' show kVisitFeePkr;
+
 enum VisitStatus {
   requested,
   accepted,
@@ -17,6 +19,7 @@ class VisitDraft {
   static const int maxAddressLength = 300;
   static const int maxNoteLength = 500;
   static const int schedulingDays = 30;
+  static const List<String> allowedPaymentMethods = ['Cash', 'Safepay'];
 
   VisitDraft({
     required String address,
@@ -26,6 +29,8 @@ class VisitDraft {
     this.longitude,
     this.imageUrl,
     this.imageUrls = const [],
+    this.visitFee = kVisitFeePkr,
+    this.paymentMethod = 'Cash',
   }) : address = address.trim(),
        note = note.trim();
 
@@ -36,6 +41,8 @@ class VisitDraft {
   final double? longitude;
   final String? imageUrl;
   final List<String> imageUrls;
+  final double visitFee;
+  final String paymentMethod;
 
   static bool validAddress(String address) =>
       address.trim().isNotEmpty && address.trim().length <= maxAddressLength;
@@ -44,10 +51,15 @@ class VisitDraft {
       preferredAt.isAfter(now) &&
       preferredAt.isBefore(now.add(const Duration(days: schedulingDays + 1)));
 
+  static bool validPaymentMethod(String method) =>
+      allowedPaymentMethods.contains(method);
+
   bool isValidAt(DateTime now) =>
       validAddress(address) &&
       note.length <= maxNoteLength &&
-      validTime(preferredAt, now);
+      validTime(preferredAt, now) &&
+      visitFee == kVisitFeePkr &&
+      validPaymentMethod(paymentMethod);
 }
 
 class VisitRequest {
@@ -59,15 +71,27 @@ class VisitRequest {
     required this.preferredAt,
     required this.note,
     required this.status,
+    this.customerId = '',
+    this.workerId = '',
+    this.categoryKey = '',
     this.latitude,
     this.longitude,
     this.imageUrl,
     this.imageUrls = const [],
+    this.visitFee = kVisitFeePkr,
+    this.paymentMethod = 'Cash',
+    this.paymentStatus = 'pending',
+    this.paidAt,
+    this.completedAt,
+    this.safepayTracker,
   });
 
   final String id;
+  final String customerId;
+  final String workerId;
   final String customerName;
   final String workerName;
+  final String categoryKey;
   final String address;
   final DateTime preferredAt;
   final String note;
@@ -76,4 +100,12 @@ class VisitRequest {
   final double? longitude;
   final String? imageUrl;
   final List<String> imageUrls;
+  final double visitFee;
+  final String paymentMethod;
+  final String paymentStatus;
+  final DateTime? paidAt;
+  final DateTime? completedAt;
+  final String? safepayTracker;
+
+  bool get isPaid => paymentStatus.toLowerCase() == 'paid' || paidAt != null;
 }

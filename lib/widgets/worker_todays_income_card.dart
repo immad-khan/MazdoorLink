@@ -3,6 +3,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../app_state.dart';
+import '../data/mock_data.dart' show kVisitFeePkr;
 import '../screens/mazdoor_flow.dart' show AppRoutes;
 
 class WorkerTodaysIncomeCard extends StatelessWidget {
@@ -17,8 +18,10 @@ class WorkerTodaysIncomeCard extends StatelessWidget {
 
   DateTime _getJobEffectiveDate(Map<String, dynamic> data) {
     if (data['completedAt'] != null) return _parseJobDate(data['completedAt']);
+    if (data['paidAt'] != null) return _parseJobDate(data['paidAt']);
     if (data['workerCompletedAt'] != null) return _parseJobDate(data['workerCompletedAt']);
     if (data['statusUpdatedAt'] != null) return _parseJobDate(data['statusUpdatedAt']);
+    if (data['updatedAt'] != null) return _parseJobDate(data['updatedAt']);
     if (data['createdAt'] != null) return _parseJobDate(data['createdAt']);
     return DateTime.now();
   }
@@ -42,23 +45,44 @@ class WorkerTodaysIncomeCard extends StatelessWidget {
           .collection('jobs')
           .where('workerId', isEqualTo: workerUid)
           .snapshots(),
-      builder: (context, snapshot) {
-        double todayIncome = 0.0;
+      builder: (context, jobsSnapshot) {
+        return StreamBuilder<QuerySnapshot>(
+          stream: FirebaseFirestore.instance
+              .collection('visit_requests')
+              .where('workerId', isEqualTo: workerUid)
+              .snapshots(),
+          builder: (context, visitsSnapshot) {
+            double todayIncome = 0.0;
 
-        if (snapshot.hasData) {
-          for (final doc in snapshot.data!.docs) {
-            final data = doc.data() as Map<String, dynamic>;
-            final status = (data['status']?.toString() ?? '').toLowerCase().trim();
-            final isCompleted = status == 'completed' || status == 'worker_completed' || status == 'paid';
-            if (!isCompleted) continue;
+            if (jobsSnapshot.hasData) {
+              for (final doc in jobsSnapshot.data!.docs) {
+                final data = doc.data() as Map<String, dynamic>;
+                final status = (data['status']?.toString() ?? '').toLowerCase().trim();
+                final isCompleted = status == 'completed' || status == 'worker_completed' || status == 'paid';
+                if (!isCompleted) continue;
 
-            final jobDate = _getJobEffectiveDate(data);
-            if (!jobDate.isBefore(startOfToday) && !jobDate.isAfter(endOfToday)) {
-              final price = (data['price'] as num?)?.toDouble() ?? 0.0;
-              todayIncome += price;
+                final jobDate = _getJobEffectiveDate(data);
+                if (!jobDate.isBefore(startOfToday) && !jobDate.isAfter(endOfToday)) {
+                  final price = (data['price'] as num?)?.toDouble() ?? 0.0;
+                  todayIncome += price;
+                }
+              }
             }
-          }
-        }
+
+            if (visitsSnapshot.hasData) {
+              for (final doc in visitsSnapshot.data!.docs) {
+                final data = doc.data() as Map<String, dynamic>;
+                final status = (data['status']?.toString() ?? '').toLowerCase().trim();
+                final payStatus = (data['paymentStatus']?.toString() ?? '').toLowerCase().trim();
+                if (status != 'completed' && payStatus != 'paid') continue;
+
+                final visitDate = _getJobEffectiveDate(data);
+                if (!visitDate.isBefore(startOfToday) && !visitDate.isAfter(endOfToday)) {
+                  final fee = (data['visitFee'] as num?)?.toDouble() ?? kVisitFeePkr;
+                  todayIncome += fee;
+                }
+              }
+            }
 
         return Container(
           decoration: BoxDecoration(
@@ -159,6 +183,8 @@ class WorkerTodaysIncomeCard extends StatelessWidget {
               ),
             ),
           ),
+        );
+          },
         );
       },
     );

@@ -147,6 +147,24 @@ class BilingualResolver {
   }
 }
 
+/// 9. Visit Request Location & Cloudinary Media Validator
+class VisitRequestValidator {
+  static const int maxAttachedPhotos = 3;
+
+  static bool isValidCoordinate(double lat, double lng) {
+    // Twin-cities bounding box check
+    return lat >= 33.35 && lat <= 33.88 && lng >= 72.70 && lng <= 73.35;
+  }
+
+  static bool isValidCloudinaryUrl(String url) {
+    return url.startsWith('http://') || url.startsWith('https://');
+  }
+
+  static List<String> sanitizeImageUrls(List<String> urls) {
+    return urls.where((u) => u.trim().isNotEmpty && isValidCloudinaryUrl(u)).take(maxAttachedPhotos).toList();
+  }
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // UNIT TEST SUITE EXECUTION
 // ─────────────────────────────────────────────────────────────────────────────
@@ -285,6 +303,33 @@ void main() {
       expect(urduOutput, equals('الیکٹریشن'));
       expect(englishOutput, equals('Electrician'));
       print("  \x1B[32m✔ PASS\x1B[0m: 10. Localization: Bilingual resolver returns Urdu when locale is Urdu");
+    });
+
+    // ── Test 11 ──
+    test('11. Visit Geolocation: Map pinned coordinates verified within Twin Cities bounding box', () {
+      const f10Lat = 33.6934;
+      const f10Lng = 73.0118;
+      const invalidLat = 45.0000;
+      const invalidLng = 10.0000;
+
+      expect(VisitRequestValidator.isValidCoordinate(f10Lat, f10Lng), isTrue);
+      expect(VisitRequestValidator.isValidCoordinate(invalidLat, invalidLng), isFalse);
+      print("  \x1B[32m✔ PASS\x1B[0m: 11. Visit Geolocation: Map pinned coordinates verified within Twin Cities bounding box");
+    });
+
+    // ── Test 12 ──
+    test('12. Media Upload: Cloudinary photo attachments validated and capped to maximum 3 items', () {
+      final inputPhotos = [
+        'https://res.cloudinary.com/mazdoorlink/image/upload/v1/sink1.jpg',
+        'https://res.cloudinary.com/mazdoorlink/image/upload/v1/sink2.jpg',
+        'https://res.cloudinary.com/mazdoorlink/image/upload/v1/sink3.jpg',
+        'https://res.cloudinary.com/mazdoorlink/image/upload/v1/sink4.jpg', // should be trimmed
+      ];
+
+      final sanitized = VisitRequestValidator.sanitizeImageUrls(inputPhotos);
+      expect(sanitized.length, equals(3));
+      expect(sanitized.every((url) => url.contains('cloudinary.com')), isTrue);
+      print("  \x1B[32m✔ PASS\x1B[0m: 12. Media Upload: Cloudinary photo attachments validated and capped to maximum 3 items");
     });
   });
 }

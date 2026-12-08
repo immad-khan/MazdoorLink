@@ -6,7 +6,7 @@ void main() {
   final now = DateTime.utc(2026, 11, 23, 9);
 
   test(
-    'a visit draft trims the address and note and requires a future time',
+    'a visit draft trims text, requires a future time, and enforces Rs. 500 fee & payment method',
     () {
       final draft = VisitDraft(
         address: '  23 Example Street  ',
@@ -15,6 +15,9 @@ void main() {
       );
       expect(draft.address, '23 Example Street');
       expect(draft.note, 'Leaking sink');
+      expect(draft.visitFee, kVisitFeePkr);
+      expect(draft.visitFee, 500.0);
+      expect(draft.paymentMethod, 'Cash');
       expect(draft.isValidAt(now), isTrue);
       expect(draft.isValidAt(draft.preferredAt), isFalse);
       expect(VisitDraft.validAddress('  '), isFalse);
@@ -29,6 +32,30 @@ void main() {
           note: List.filled(501, 'x').join(),
         ).isValidAt(now),
         isFalse,
+      );
+      expect(
+        VisitDraft(
+          address: draft.address,
+          preferredAt: draft.preferredAt,
+          visitFee: 0,
+        ).isValidAt(now),
+        isFalse,
+      );
+      expect(
+        VisitDraft(
+          address: draft.address,
+          preferredAt: draft.preferredAt,
+          paymentMethod: 'Crypto',
+        ).isValidAt(now),
+        isFalse,
+      );
+      expect(
+        VisitDraft(
+          address: draft.address,
+          preferredAt: draft.preferredAt,
+          paymentMethod: 'Safepay',
+        ).isValidAt(now),
+        isTrue,
       );
     },
   );
@@ -58,13 +85,29 @@ void main() {
     }
   });
 
+  test('serviceCategoryFor normalizes plumber and electrician variants', () {
+    expect(serviceCategoryFor('plumber')?.key, 'plumber');
+    expect(serviceCategoryFor('Plumbing')?.key, 'plumber');
+    expect(serviceCategoryFor('پلمبر')?.key, 'plumber');
+    expect(serviceCategoryFor('electrician')?.key, 'electrician');
+    expect(serviceCategoryFor('Electrical')?.key, 'electrician');
+    expect(serviceCategoryFor('الیکٹریشن')?.key, 'electrician');
+    expect(serviceCategoryFor(categories.first)?.key, 'electrician');
+    expect(serviceCategoryFor('carpenter'), isNull);
+  });
+
   test(
-    'directory lists approved workers in the trade, including offline and paused profiles',
+    'directory lists only online approved workers in the selected category within 10 km',
     () {
+      // Customer in F-7 Islamabad
+      const f7Lat = 33.7215;
+      const f7Lng = 73.0563;
+
       const workerProfile = {
         'role': 'worker',
         'status': 'approved',
         'category': 'plumber',
+        'isOnline': true,
       };
       WorkerModel worker(String id, Map<String, dynamic> fields) =>
           WorkerModel.fromFirestore({
@@ -75,48 +118,57 @@ void main() {
 
       final results = directoryWorkers(
         [
-          worker('paused', {'acceptsVisits': false, 'isOnline': true}),
-          worker('pending', {'status': 'pending', 'isOnline': true}),
-          worker('other-trade', {'category': 'electrician'}),
-          worker('me', {}),
+          worker('paused', {'acceptsVisits': false}),
+          worker('pending', {'status': 'pending'}),
+          worker('other-trade', {'category': 'electrician', 'latitude': f7Lat, 'longitude': f7Lng}),
+          worker('me', {'latitude': f7Lat, 'longitude': f7Lng}),
           worker('offline', {
             'isOnline': false,
-            'skills': [
-              {'titleEn': 'Old repair', 'price': 800},
-            ],
+            'latitude': f7Lat,
+            'longitude': f7Lng,
           }),
-          worker('dual-role', {
+          // F-10 Islamabad (~5.2 km from F-7) -> inside 10 km
+          worker('nearby-f10', {
             'role': 'customer',
             'roles': ['worker', 'customer'],
             'status': 'active',
             'workerStatus': 'approved',
-            'isOnline': true,
+            'latitude': 33.6934,
+            'longitude': 73.0118,
           }),
-          worker('legacy', {'category': null, 'categoryNameEn': ' Plumber '}),
+          // Area fallback only (F-8 ~2.1 km from F-7) -> inside 10 km
+          worker('area-f8', {
+            'category': null,
+            'categoryNameEn': ' Plumber ',
+            'area': 'F-8',
+          }),
+          // Bahria Town (~21 km from F-7) -> outside 10 km
+          worker('far-bahria', {
+            'latitude': 33.5350,
+            'longitude': 73.1100,
+          }),
+          // No location at all -> excluded when customer location is supplied
+          worker('no-location', {}),
           worker('suspended', {
             'workerStatus': 'approved',
             'status': 'suspended',
+            'latitude': f7Lat,
+            'longitude': f7Lng,
           }),
         ],
         viewerId: 'me',
         categoryKey: 'plumber',
+        onlineOnly: true,
+        customerLatitude: f7Lat,
+        customerLongitude: f7Lng,
       );
 
-      expect(results.map((worker) => worker.id), [
-        'dual-role',
-        'legacy',
-        'offline',
-        'paused',
-      ]);
-      expect(
-        results.firstWhere((worker) => worker.id == 'offline').canRequestVisit,
-        isTrue,
-      );
-      expect(
-        results.firstWhere((worker) => worker.id == 'offline').price,
-        isEmpty,
-      );
-      expect(results.last.canRequestVisit, isFalse);
+      expect(kMaxWorkerDistanceKm, 10.0);
+      expect(results.map((worker) => worker.id), ['area-f8', 'nearby-f10']);
+      expect(results.first.distanceKm, isNotNull);
+      expect(results.first.distanceKm!, lessThanOrEqualTo(10.0));
+      expect(results.last.canRequestVisit, isTrue);
+      expect(results.last.price, isEmpty);
     },
   );
 }

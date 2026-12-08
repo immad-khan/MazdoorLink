@@ -4,6 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:intl/intl.dart' hide TextDirection;
 
 import '../app_state.dart';
+import '../data/mock_data.dart' show kVisitFeePkr;
 import 'mazdoor_flow.dart' show AppRoutes;
 
 enum IncomePeriod { day, week, month }
@@ -117,8 +118,10 @@ class _WorkerIncomeScreenState extends State<WorkerIncomeScreen> {
 
   DateTime _getJobEffectiveDate(Map<String, dynamic> data) {
     if (data['completedAt'] != null) return _parseJobDate(data['completedAt']);
+    if (data['paidAt'] != null) return _parseJobDate(data['paidAt']);
     if (data['workerCompletedAt'] != null) return _parseJobDate(data['workerCompletedAt']);
     if (data['statusUpdatedAt'] != null) return _parseJobDate(data['statusUpdatedAt']);
+    if (data['updatedAt'] != null) return _parseJobDate(data['updatedAt']);
     if (data['createdAt'] != null) return _parseJobDate(data['createdAt']);
     return DateTime.now();
   }
@@ -154,33 +157,59 @@ class _WorkerIncomeScreenState extends State<WorkerIncomeScreen> {
             .collection('jobs')
             .where('workerId', isEqualTo: workerUid)
             .snapshots(),
-        builder: (context, snapshot) {
-          final allDocs = snapshot.data?.docs ?? [];
+        builder: (context, jobsSnapshot) {
+          return StreamBuilder<QuerySnapshot>(
+            stream: FirebaseFirestore.instance
+                .collection('visit_requests')
+                .where('workerId', isEqualTo: workerUid)
+                .snapshots(),
+            builder: (context, visitsSnapshot) {
+              final periodEntries = <Map<String, dynamic>>[];
 
-          // Filter completed jobs for the selected period
-          final periodDocs = allDocs.where((doc) {
-            final data = doc.data() as Map<String, dynamic>;
-            final status = (data['status']?.toString() ?? '').toLowerCase().trim();
-            final isCompleted = status == 'completed' || status == 'worker_completed' || status == 'paid';
-            if (!isCompleted) return false;
+              for (final doc in jobsSnapshot.data?.docs ?? const []) {
+                final data = doc.data() as Map<String, dynamic>;
+                final status = (data['status']?.toString() ?? '').toLowerCase().trim();
+                final isCompleted = status == 'completed' || status == 'worker_completed' || status == 'paid';
+                if (!isCompleted) continue;
 
-            final jobDate = _getJobEffectiveDate(data);
-            return !jobDate.isBefore(range.start) && !jobDate.isAfter(range.end);
-          }).toList();
+                final jobDate = _getJobEffectiveDate(data);
+                if (!jobDate.isBefore(range.start) && !jobDate.isAfter(range.end)) {
+                  periodEntries.add({
+                    'service': (isUrdu ? data['descriptionUr'] : data['descriptionEn']) ??
+                        data['descriptionEn'] ??
+                        data['categoryKey'] ??
+                        'Job',
+                    'customerName': data['customerName']?.toString() ?? 'Customer',
+                    'amount': (data['price'] as num?)?.toDouble() ?? 0.0,
+                    'date': jobDate,
+                  });
+                }
+              }
 
-          // Sort descending by date
-          periodDocs.sort((a, b) {
-            final aData = a.data() as Map<String, dynamic>;
-            final bData = b.data() as Map<String, dynamic>;
-            return _getJobEffectiveDate(bData).compareTo(_getJobEffectiveDate(aData));
-          });
+              for (final doc in visitsSnapshot.data?.docs ?? const []) {
+                final data = doc.data() as Map<String, dynamic>;
+                final status = (data['status']?.toString() ?? '').toLowerCase().trim();
+                final payStatus = (data['paymentStatus']?.toString() ?? '').toLowerCase().trim();
+                if (status != 'completed' && payStatus != 'paid') continue;
 
-          // Calculate total earnings
-          final double totalEarnings = periodDocs.fold<double>(0.0, (sum, doc) {
-            final data = doc.data() as Map<String, dynamic>;
-            final price = data['price'];
-            return sum + ((price as num?)?.toDouble() ?? 0.0);
-          });
+                final visitDate = _getJobEffectiveDate(data);
+                if (!visitDate.isBefore(range.start) && !visitDate.isAfter(range.end)) {
+                  periodEntries.add({
+                    'service': isUrdu ? 'معائنہ وزٹ' : 'Inspection Visit',
+                    'customerName': data['customerName']?.toString() ?? 'Customer',
+                    'amount': (data['visitFee'] as num?)?.toDouble() ?? kVisitFeePkr,
+                    'date': visitDate,
+                  });
+                }
+              }
+
+              periodEntries.sort((a, b) =>
+                  (b['date'] as DateTime).compareTo(a['date'] as DateTime));
+
+              final double totalEarnings = periodEntries.fold<double>(
+                0.0,
+                (total, item) => total + ((item['amount'] as num?)?.toDouble() ?? 0.0),
+              );
 
           return Column(
             children: [
@@ -298,7 +327,7 @@ class _WorkerIncomeScreenState extends State<WorkerIncomeScreen> {
                     const SizedBox(height: 24),
 
                     // Middle illustration or order list
-                    if (periodDocs.isEmpty) ...[
+                    if (periodEntries.isEmpty) ...[
                       const SizedBox(height: 24),
                       Center(
                         child: Column(
@@ -336,7 +365,7 @@ class _WorkerIncomeScreenState extends State<WorkerIncomeScreen> {
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
                             Text(
-                              isUrdu ? 'مکمل شدہ کام (${periodDocs.length})' : 'Completed Orders (${periodDocs.length})',
+                              isUrdu ? 'مکمل شدہ کام (${periodEntries.length})' : 'Completed Orders (${periodEntries.length})',
                               style: const TextStyle(
                                 color: Color(0xFF1E293B),
                                 fontSize: 14,
@@ -354,15 +383,11 @@ class _WorkerIncomeScreenState extends State<WorkerIncomeScreen> {
                           ],
                         ),
                       ),
-                      ...periodDocs.map((doc) {
-                        final data = doc.data() as Map<String, dynamic>;
-                        final price = (data['price'] as num?)?.toDouble() ?? 0.0;
-                        final service = (isUrdu ? data['descriptionUr'] : data['descriptionEn']) ??
-                            data['descriptionEn'] ??
-                            data['categoryKey'] ??
-                            'Job';
-                        final customerName = data['customerName']?.toString() ?? 'Customer';
-                        final jobDate = _getJobEffectiveDate(data);
+                      ...periodEntries.map((item) {
+                        final price = (item['amount'] as num?)?.toDouble() ?? 0.0;
+                        final service = item['service'].toString();
+                        final customerName = item['customerName'].toString();
+                        final jobDate = item['date'] as DateTime;
                         final timeStr = DateFormat('hh:mm a').format(jobDate);
 
                         return Container(
@@ -447,6 +472,8 @@ class _WorkerIncomeScreenState extends State<WorkerIncomeScreen> {
                 ),
               ),
             ],
+          );
+            },
           );
         },
       ),

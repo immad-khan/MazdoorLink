@@ -8,9 +8,15 @@ import 'location_service.dart';
 import 'smtp_service.dart';
 import 'sms_service.dart';
 
-/// The directory includes offline and paused workers. Visit eligibility is
-/// checked separately, so availability never hides an approved profile.
-Stream<List<WorkerModel>> streamApprovedWorkers({String? categoryKey}) {
+/// Streams approved workers filtered by optional [categoryKey], [onlineOnly],
+/// and customer radius ([maxDistanceKm], default 10 km).
+Stream<List<WorkerModel>> streamApprovedWorkers({
+  String? categoryKey,
+  bool onlineOnly = true,
+  double? customerLatitude,
+  double? customerLongitude,
+  double maxDistanceKm = kMaxWorkerDistanceKm,
+}) {
   final viewerId = FirebaseAuth.instance.currentUser?.uid;
   return FirebaseFirestore.instance
       .collection('users')
@@ -23,6 +29,10 @@ Stream<List<WorkerModel>> streamApprovedWorkers({String? categoryKey}) {
             snapshot.docs.map((doc) => WorkerModel.fromFirestore(doc.data(), docId: doc.id)),
             viewerId: viewerId,
             categoryKey: categoryKey,
+            onlineOnly: onlineOnly,
+            customerLatitude: customerLatitude,
+            customerLongitude: customerLongitude,
+            maxDistanceKm: maxDistanceKm,
           ));
 }
 
@@ -266,14 +276,6 @@ Future<void> deductPlatformCommission({
     if (!jobSnap.exists) return;
 
     final data = jobSnap.data() as Map<String, dynamic>;
-
-    // Idempotency check: don't deduct commission multiple times for the same job
-    if (data['commissionDeducted'] == true) return;
-
-    final workerId = data['workerId']?.toString() ?? '';
-    final workerName = data['workerName']?.toString() ?? 'Worker';
-    final customerId = data['customerId']?.toString() ?? '';
-    final customerName = data['customerName']?.toString() ?? 'Customer';
     final jobTitle = data['descriptionEn']?.toString() ??
         data['descriptionUr']?.toString() ??
         data['categoryKey']?.toString() ??
@@ -292,17 +294,85 @@ Future<void> deductPlatformCommission({
     }
     if (totalPaid <= 0) return;
 
-    const commissionRate = 0.02; // 2% fixed platform fee
-    final commissionAmount = double.parse((totalPaid * commissionRate).toStringAsFixed(2));
-    final method = paymentMethod ?? data['paymentMethod']?.toString() ?? 'Cash';
+    await _applyPlatformCommission(
+      docRef: jobRef,
+      data: data,
+      recordIdField: 'jobId',
+      recordId: jobId,
+      title: jobTitle,
+      categoryKey: categoryKey,
+      totalPaid: totalPaid,
+      paymentMethod: paymentMethod ?? data['paymentMethod']?.toString() ?? 'Cash',
+    );
+  } catch (e) {
+    debugPrint('Error deducting platform commission: $e');
+  }
+}
 
-    // 1. Deduct 2% from worker's topup balance in users collection
-    if (workerId.isNotEmpty) {
+/// Deducts 2% platform commission (Rs. 10 on Rs. 500) on a completed inspection visit.
+Future<void> deductVisitCommission({
+  required String visitId,
+  double? amount,
+  String? paymentMethod,
+}) async {
+  try {
+    final visitRef = FirebaseFirestore.instance.collection('visit_requests').doc(visitId);
+    final visitSnap = await visitRef.get();
+    if (!visitSnap.exists) return;
+
+    final data = visitSnap.data() as Map<String, dynamic>;
+    final totalPaid = amount ?? (data['visitFee'] as num?)?.toDouble() ?? kVisitFeePkr;
+    if (totalPaid <= 0) return;
+
+    final categoryKey = data['categoryKey']?.toString() ?? 'visit';
+    await _applyPlatformCommission(
+      docRef: visitRef,
+      data: data,
+      recordIdField: 'visitId',
+      recordId: visitId,
+      title: 'Inspection Visit',
+      categoryKey: categoryKey,
+      totalPaid: totalPaid,
+      paymentMethod: paymentMethod ?? data['paymentMethod']?.toString() ?? 'Cash',
+    );
+  } catch (e) {
+    debugPrint('Error deducting visit commission: $e');
+  }
+}
+
+Future<void> _applyPlatformCommission({
+  required DocumentReference<Map<String, dynamic>> docRef,
+  required Map<String, dynamic> data,
+  required String recordIdField,
+  required String recordId,
+  required String title,
+  required String categoryKey,
+  required double totalPaid,
+  required String paymentMethod,
+}) async {
+  // Idempotency check: don't deduct commission multiple times for the same item
+  if (data['commissionDeducted'] == true) return;
+
+  final workerId = data['workerId']?.toString() ?? '';
+  final workerName = data['workerName']?.toString() ?? 'Worker';
+  final customerId = data['customerId']?.toString() ?? '';
+  final customerName = data['customerName']?.toString() ?? 'Customer';
+
+  const commissionRate = 0.02; // 2% fixed platform fee
+  final commissionAmount = double.parse((totalPaid * commissionRate).toStringAsFixed(2));
+
+  // 1. Deduct 2% from worker's topup balance in users collection
+  if (workerId.isNotEmpty) {
+    try {
       await FirebaseFirestore.instance.collection('users').doc(workerId).set({
         'topupBalance': FieldValue.increment(-commissionAmount),
       }, SetOptions(merge: true));
+    } catch (e) {
+      debugPrint('Note updating worker topupBalance: $e');
+    }
 
-      // Also sync currentBalance in security_deposits
+    // Also sync currentBalance in security_deposits
+    try {
       final depositQuery = await FirebaseFirestore.instance
           .collection('security_deposits')
           .where('workerId', isEqualTo: workerId)
@@ -326,10 +396,10 @@ Future<void> deductPlatformCommission({
       } else {
         final workerDoc =
             await FirebaseFirestore.instance.collection('users').doc(workerId).get();
-        final workerName = workerDoc.data()?['name']?.toString() ?? 'Worker';
+        final resolvedName = workerDoc.data()?['name']?.toString() ?? workerName;
         await FirebaseFirestore.instance.collection('security_deposits').add({
           'workerId': workerId,
-          'workerName': workerName,
+          'workerName': resolvedName,
           'totalDeposited': 0.0,
           'currentBalance': -commissionAmount,
           'status': 'Negative',
@@ -338,35 +408,43 @@ Future<void> deductPlatformCommission({
           'method': 'Auto-deduction',
         });
       }
+    } catch (e) {
+      debugPrint('Note syncing security_deposits: $e');
     }
+  }
 
-    // 2. Mark job document with commission details
-    await jobRef.set({
+  // 2. Mark source document with commission details
+  try {
+    await docRef.set({
       'commissionDeducted': true,
       'commissionRate': commissionRate,
       'commissionAmount': commissionAmount,
       'commissionDeductedAt': FieldValue.serverTimestamp(),
       'paymentStatus': 'paid',
     }, SetOptions(merge: true));
+  } catch (e) {
+    debugPrint('Note marking commission on source doc: $e');
+  }
 
-    // 3. Log to platform_earnings collection
+  // 3. Log to platform_earnings collection
+  try {
     await FirebaseFirestore.instance.collection('platform_earnings').add({
-      'jobId': jobId,
+      recordIdField: recordId,
       'workerId': workerId,
       'workerName': workerName,
       'customerId': customerId,
       'customerName': customerName,
-      'jobTitle': jobTitle,
+      'jobTitle': title,
       'categoryKey': categoryKey,
       'totalPaid': totalPaid,
       'commissionRate': commissionRate,
       'commissionAmount': commissionAmount,
-      'paymentMethod': method,
+      'paymentMethod': paymentMethod,
       'status': 'Deducted from Top-up Balance',
       'timestamp': FieldValue.serverTimestamp(),
     });
   } catch (e) {
-    debugPrint('Error deducting platform commission: $e');
+    debugPrint('Note logging platform_earnings: $e');
   }
 }
 

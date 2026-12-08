@@ -16,6 +16,8 @@ const _worker = WorkerModel(
   category: 'Plumber',
   categoryKey: 'plumber',
   isApproved: true,
+  isOnline: true,
+  distanceKm: 2.5,
 );
 
 class _VisitFake implements VisitRepository {
@@ -24,6 +26,7 @@ class _VisitFake implements VisitRepository {
   String? requestedWorkerId;
   VisitDraft? draft;
   VisitStatus? updatedTo;
+  String? paidVisitId;
 
   @override
   Stream<List<VisitRequest>> watchMyVisits({required bool asWorker}) {
@@ -43,6 +46,15 @@ class _VisitFake implements VisitRepository {
   @override
   Future<void> changeStatus(VisitRequest visit, VisitStatus next) async {
     updatedTo = next;
+  }
+
+  @override
+  Future<void> markVisitPaid({
+    required String visitId,
+    required String paymentMethod,
+    String? safepayTracker,
+  }) async {
+    paidVisitId = visitId;
   }
 }
 
@@ -95,7 +107,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(requestedCategory, 'plumber');
       expect(find.text('Ali Plumber'), findsOneWidget);
-      expect(find.textContaining('Offline · Accepting visits'), findsOneWidget);
+      expect(find.textContaining('Online · Rs. 500 visit'), findsOneWidget);
+      expect(find.textContaining('2.5 km'), findsOneWidget);
       await tester.tap(find.text('Ali Plumber'));
       await tester.pumpAndSettle();
       expect(selected?.id, 'selected-worker');
@@ -103,7 +116,7 @@ void main() {
   );
 
   testWidgets(
-    'visit form requires an address and time, then submits to the selected worker',
+    'visit form requires an address and time, shows Rs. 500 fee, and submits to the selected worker',
     (tester) async {
       final repository = _VisitFake();
       await tester.pumpWidget(
@@ -117,13 +130,19 @@ void main() {
               : null,
         ),
       );
-      final submit = find.text('Send Visit Request');
+      expect(find.text('Visit Fee: Rs. 500'), findsOneWidget);
+      final submit = find.text('Send Visit Request · Rs. 500');
       await tester.ensureVisible(submit);
       await tester.tap(submit);
       await tester.pumpAndSettle();
       expect(repository.requestedWorkerId, isNull);
       expect(find.text('Enter the address for the visit.'), findsOneWidget);
       expect(find.text('Choose a future date and time.'), findsOneWidget);
+
+      final safepayChip = find.text('Safepay (Rs. 500)');
+      await tester.ensureVisible(safepayChip);
+      await tester.tap(safepayChip);
+      await tester.pumpAndSettle();
 
       await tester.enterText(
         find.byType(TextFormField).first,
@@ -146,11 +165,13 @@ void main() {
 
       expect(repository.requestedWorkerId, 'selected-worker');
       expect(repository.draft?.address, '23 Example Street');
+      expect(repository.draft?.visitFee, 500.0);
+      expect(repository.draft?.paymentMethod, 'Safepay');
       expect(find.text('Visits screen'), findsOneWidget);
     },
   );
 
-  testWidgets('workers see actionable visit requests', (tester) async {
+  testWidgets('workers see actionable visit requests with Rs. 500 fee', (tester) async {
     final repository = _VisitFake()
       ..visits = [
         VisitRequest(
@@ -169,6 +190,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(repository.watchedAsWorker, isTrue);
     expect(find.text('Sara'), findsOneWidget);
+    expect(find.text('Visit Fee: Rs. 500 · Cash'), findsOneWidget);
     await tester.tap(find.text('Accept visit'));
     await tester.pumpAndSettle();
     expect(repository.updatedTo, VisitStatus.accepted);

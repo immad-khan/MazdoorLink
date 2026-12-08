@@ -6349,7 +6349,7 @@ class _WorkerDashboardScreenState extends State<WorkerDashboardScreen> {
                             color: Color(0xFF0D9488),
                             size: 26,
                           ),
-                          tooltip: isUrdu ? 'مرمت کی بکنگز' : 'Repair Bookings',
+                          tooltip: isUrdu ? 'بکنگ ہسٹری' : 'Booking History',
                           onPressed: () => Navigator.pushNamed(
                             context,
                             AppRoutes.sharedHistory,
@@ -6666,7 +6666,7 @@ class _WorkerDashboardScreenState extends State<WorkerDashboardScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          bilingual(context, 'Repair Bookings', 'مرمت کی بکنگز'),
+                          bilingual(context, 'Booking History', 'بکنگ ہسٹری'),
                           style: const TextStyle(
                             fontWeight: FontWeight.bold,
                             fontSize: 15,
@@ -8857,7 +8857,7 @@ class _BookingHistoryScreenState extends State<BookingHistoryScreen> {
       showBack: true,
       showBottomNav: false,
       enableExitPopScope: false,
-      title: bilingual(context, 'Repair Bookings', 'مرمت کی بکنگز'),
+      title: bilingual(context, 'Booking History', 'بکنگ ہسٹری'),
       child: Column(
         children: [
           SingleChildScrollView(
@@ -10676,7 +10676,9 @@ class _FavoriteWorkersScreenState extends State<FavoriteWorkersScreen> {
                     w.name,
                     style: const TextStyle(fontWeight: FontWeight.bold),
                   ),
-                  subtitle: Text(w.categoryLabel(isUrdu)),
+                  subtitle: Text(
+                    '${w.categoryLabel(isUrdu)} · ${w.isOnline ? bilingual(context, 'Online', 'آن لائن') : bilingual(context, 'Offline', 'آف لائن')} · Rs. ${kVisitFeePkr.toInt()}',
+                  ),
                   trailing: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [

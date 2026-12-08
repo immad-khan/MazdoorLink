@@ -83,6 +83,7 @@ service cloud.firestore {
       let customer = get(/databases/$(database)/documents/users/$(visit.customerId)).data;
       let worker = get(/databases/$(database)/documents/users/$(visit.workerId)).data;
       return !isBlocked(customer) && isApprovedWorker(worker) &&
+             worker.get('isOnline', false) == true &&
              worker.get('acceptsVisits', true) != false &&
              visit.customerName is string && visit.customerName == customer.get('name', '') &&
              visit.workerName is string && visit.workerName == worker.get('name', '');
@@ -90,9 +91,11 @@ service cloud.firestore {
 
     function validVisitCreation(visit) {
       let requiredFields = ['customerId', 'customerName', 'workerId', 'workerName', 'status',
-                            'address', 'note', 'preferredAt', 'createdAt', 'updatedAt'];
+                            'address', 'note', 'preferredAt', 'createdAt', 'updatedAt',
+                            'visitFee', 'paymentMethod', 'paymentStatus'];
       let allAllowedFields = ['customerId', 'customerName', 'workerId', 'workerName', 'status',
                               'address', 'note', 'preferredAt', 'createdAt', 'updatedAt',
+                              'visitFee', 'paymentMethod', 'paymentStatus', 'categoryKey',
                               'latitude', 'longitude', 'imageUrl', 'imageUrls'];
       return visit.keys().hasAll(requiredFields) && visit.keys().hasOnly(allAllowedFields) &&
              visit.customerId == request.auth.uid &&
@@ -100,6 +103,9 @@ service cloud.firestore {
              visit.workerId != visit.customerId && visit.status == 'requested' &&
              visit.address is string && visit.address.size() <= 300 && visit.address.trim().size() > 0 &&
              visit.note is string && visit.note.size() <= 500 &&
+             visit.visitFee is number && visit.visitFee == 500 &&
+             visit.paymentMethod in ['Cash', 'Safepay'] &&
+             visit.paymentStatus == 'pending' &&
              visit.preferredAt is timestamp && visit.preferredAt > request.time &&
              visit.preferredAt < request.time + duration.value(31, 'd') &&
              visit.createdAt == request.time && visit.updatedAt == request.time &&
@@ -118,16 +124,48 @@ service cloud.firestore {
              ));
     }
 
-    // A visit's address and note are private to the two parties. No repair price
-    // or payment fields are allowed, and only the visit status may change.
+    function validVisitStatusUpdate(before, after) {
+      let keys = after.diff(before).affectedKeys();
+      let next = after.status;
+      return after.updatedAt == request.time &&
+             validVisitTransition(before, next) &&
+             (next == 'completed'
+               ? (keys.hasOnly(['status', 'updatedAt', 'completedAt', 'paymentStatus', 'paidAt']) &&
+                  after.get('paymentStatus', 'paid') == 'paid')
+               : keys.hasOnly(['status', 'updatedAt']));
+    }
+
+    function validVisitPaymentUpdate(before, after) {
+      let keys = after.diff(before).affectedKeys();
+      return before.customerId == request.auth.uid &&
+             before.status in ['accepted', 'completed'] &&
+             keys.hasOnly(['paymentStatus', 'paymentMethod', 'paidAt', 'updatedAt', 'safepayTracker']) &&
+             after.paymentStatus == 'paid' &&
+             after.paymentMethod in ['Cash', 'Safepay'] &&
+             after.paidAt == request.time &&
+             after.updatedAt == request.time;
+    }
+
+    function validVisitCommissionUpdate(before, after) {
+      let keys = after.diff(before).affectedKeys();
+      return before.workerId == request.auth.uid &&
+             before.status == 'completed' &&
+             keys.hasOnly(['commissionDeducted', 'commissionRate', 'commissionAmount', 'commissionDeductedAt', 'paymentStatus']) &&
+             after.commissionDeducted == true &&
+             after.paymentStatus == 'paid';
+    }
+
+    // A visit's address and note are private to the two parties (and admins for ledgers).
+    // Visit fee is fixed at Rs. 500; status, payment, and commission updates are strictly scoped.
     match /visit_requests/{visitId} {
-      allow read: if isSignedIn() &&
-        (resource.data.customerId == request.auth.uid || resource.data.workerId == request.auth.uid);
+      allow read: if isAdmin() || (isSignedIn() &&
+        (resource.data.customerId == request.auth.uid || resource.data.workerId == request.auth.uid));
       allow create: if isSignedIn() && validVisitCreation(request.resource.data);
-      allow update: if isSignedIn() &&
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']) &&
-        request.resource.data.updatedAt == request.time &&
-        validVisitTransition(resource.data, request.resource.data.status);
+      allow update: if isSignedIn() && (
+        validVisitStatusUpdate(resource.data, request.resource.data) ||
+        validVisitPaymentUpdate(resource.data, request.resource.data) ||
+        validVisitCommissionUpdate(resource.data, request.resource.data)
+      );
       allow delete: if false;
     }
 
@@ -151,9 +189,21 @@ service cloud.firestore {
 
     match /security_deposits/{depositId} {
       allow read: if isAdmin() || (isSignedIn() && resource.data.workerId == request.auth.uid);
-      allow update: if isAdmin();
+      allow update: if isAdmin() || (isSignedIn() && resource.data.workerId == request.auth.uid);
       allow create: if isSignedIn();
       allow delete: if false;
+    }
+
+    match /platform_earnings/{earningId} {
+      allow read: if isAdmin() || (isSignedIn() && resource.data.workerId == request.auth.uid);
+      allow create: if isSignedIn();
+      allow update, delete: if false;
+    }
+
+    match /topup_transactions/{txId} {
+      allow read: if isAdmin() || (isSignedIn() && resource.data.workerId == request.auth.uid);
+      allow create: if isSignedIn();
+      allow update, delete: if false;
     }
 
     // Legacy workers directory: read-only for signed-in users.

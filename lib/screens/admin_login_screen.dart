@@ -214,6 +214,7 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
                     // Password Field
                     TextField(
                       controller: _passwordController,
+                      keyboardType: TextInputType.visiblePassword,
                       obscureText: _obscurePassword,
                       decoration: InputDecoration(
                         prefixIcon: const Icon(Icons.lock_outline, color: Colors.black54),

@@ -26,13 +26,9 @@ class AdminDashboardScreen extends StatefulWidget {
   State<AdminDashboardScreen> createState() => _AdminDashboardScreenState();
 }
 
-class _AdminDashboardScreenState extends State<AdminDashboardScreen>
-    with TickerProviderStateMixin {
-  int _currentIndex = 0; // 0=Home, 1=Workers, 2=Complaints, 3=Users
-
-  // Mic pulse animation
-  late AnimationController _micPulse;
-  late Animation<double> _micScale;
+class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
+  int _currentIndex = 0; // 0=Home, 1=Workers, 2=Jobs, 3=Complaints
+  late final List<Widget> _pages;
 
   @override
   void initState() {
@@ -43,35 +39,18 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
       const JobsTab(),
       const AdminComplaintsTab(),
     ];
-    _micPulse = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 900),
-    )..repeat(reverse: true);
-    _micScale = Tween<double>(begin: 1.0, end: 1.12).animate(
-      CurvedAnimation(parent: _micPulse, curve: Curves.easeInOut),
-    );
+    VoiceCommandRegistry.onAdminTabSelected = _onNavTap;
   }
 
   @override
   void dispose() {
-    _micPulse.dispose();
+    VoiceCommandRegistry.onAdminTabSelected = null;
     super.dispose();
   }
 
-  // ── Pages ────────────────────────────────
-  late final List<Widget> _pages;
-
   void _onNavTap(int index) {
+    if (index < 0 || index >= _pages.length) return;
     setState(() => _currentIndex = index);
-  }
-
-  void _openMic() {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      isScrollControlled: true,
-      builder: (_) => const AdminVoiceSheet(),
-    );
   }
 
   @override
@@ -99,8 +78,6 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
         bottomNavigationBar: _AdminBottomNav(
           currentIndex: _currentIndex,
           onTap: _onNavTap,
-          onMicTap: _openMic,
-          micScale: _micScale,
         ),
       ),
     );
@@ -114,14 +91,10 @@ class _AdminBottomNav extends StatelessWidget {
   const _AdminBottomNav({
     required this.currentIndex,
     required this.onTap,
-    required this.onMicTap,
-    required this.micScale,
   });
 
   final int currentIndex;
   final ValueChanged<int> onTap;
-  final VoidCallback onMicTap;
-  final Animation<double> micScale;
 
   @override
   Widget build(BuildContext context) {
@@ -154,41 +127,6 @@ class _AdminBottomNav extends StatelessWidget {
               label: 'Workers',
               isSelected: currentIndex == 1,
               onTap: () => onTap(1),
-            ),
-            // Central Mic
-            Expanded(
-              child: GestureDetector(
-                onTap: onMicTap,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    ScaleTransition(
-                      scale: micScale,
-                      child: Container(
-                        width: 56,
-                        height: 56,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          gradient: const LinearGradient(
-                            colors: [Color(0xFF006B5E), Color(0xFF0D9488)],
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                          ),
-                          boxShadow: [
-                            BoxShadow(
-                              color: const Color(0xFF006B5E).withOpacity(0.40),
-                              blurRadius: 14,
-                              offset: const Offset(0, 6),
-                            ),
-                          ],
-                        ),
-                        child: const Icon(Icons.mic, color: Colors.white, size: 26),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
             ),
             _NavBtn(
               icon: Icons.work_outline,

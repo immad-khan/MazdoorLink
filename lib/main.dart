@@ -8,6 +8,7 @@ import 'app_state.dart';
 import 'l10n/app_localizations.dart';
 import 'app_theme.dart';
 import 'screens/mazdoor_flow.dart';
+import 'widgets/voice_access_layer.dart';
 import 'services/notification_service.dart';
 import 'services/workers_service.dart';
 import 'services/location_service.dart';
@@ -16,6 +17,7 @@ import 'firebase_options.dart';
 
 final GlobalKey<ScaffoldMessengerState> rootScaffoldMessengerKey = GlobalKey<ScaffoldMessengerState>();
 final GlobalKey<NavigatorState> rootNavigatorKey = GlobalKey<NavigatorState>();
+final VoiceRouteObserver appVoiceRouteObserver = VoiceRouteObserver();
 
 class _AuthResult {
   final String route;
@@ -209,6 +211,14 @@ class _ServiceAppState extends State<ServiceApp> {
         builder: (context, _) => MaterialApp(
           scaffoldMessengerKey: rootScaffoldMessengerKey,
           navigatorKey: rootNavigatorKey,
+          navigatorObservers: [appVoiceRouteObserver],
+          builder: (context, child) => VoiceAccessLayer(
+            child: child ?? const SizedBox.shrink(),
+            currentRouteName: appVoiceRouteObserver.currentRouteName,
+            commandSheetBuilder: (_) => const VoiceOverlaySheet(),
+            navigatorKey: rootNavigatorKey,
+            scaffoldMessengerKey: rootScaffoldMessengerKey,
+          ),
           title: 'MazdoorLink',
           locale: _controller.locale,
           debugShowCheckedModeBanner: false,

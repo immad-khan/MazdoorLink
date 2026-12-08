@@ -849,7 +849,11 @@ class _AdminVoiceSheetState extends State<AdminVoiceSheet>
     });
 
     try {
+      final localeId = await _voiceService.preferredLocaleId(
+        AppScope.of(context).locale.languageCode,
+      );
       await _voiceService.startListening(
+        locale: localeId,
         onResult: (text) {
           if (!mounted) return;
           setState(() => _recognizedText = text);
@@ -888,6 +892,10 @@ class _AdminVoiceSheetState extends State<AdminVoiceSheet>
       role: UserRole.admin,
     );
 
+    final adminTab = result['adminTab'];
+    if (adminTab is int) {
+      VoiceCommandRegistry.onAdminTabSelected?.call(adminTab);
+    }
     final response = result['response'] as String? ?? 'Done.';
 
     setState(() {
@@ -895,7 +903,11 @@ class _AdminVoiceSheetState extends State<AdminVoiceSheet>
       _responseText = response;
     });
 
-    await _voiceService.speak(response);
+    try {
+      await _voiceService.speak(response);
+    } catch (_) {
+      // Voice output is optional; keep the text response visible.
+    }
 
     await Future.delayed(const Duration(milliseconds: 1000));
     if (!mounted) return;

@@ -1836,6 +1836,7 @@ class _AuthScreenState extends State<AuthScreen> {
           const SizedBox(height: 8),
           TextField(
             controller: _password,
+            keyboardType: TextInputType.visiblePassword,
             obscureText: _obscurePassword,
             onChanged: _validatePassword,
             decoration: InputDecoration(
@@ -1865,6 +1866,7 @@ class _AuthScreenState extends State<AuthScreen> {
           const SizedBox(height: 8),
           TextField(
             controller: _confirmPassword,
+            keyboardType: TextInputType.visiblePassword,
             obscureText: _obscureConfirmPassword,
             onChanged: (_) {
               if (_confirmPasswordError != null)
@@ -2041,6 +2043,7 @@ class _AuthScreenState extends State<AuthScreen> {
         const SizedBox(height: 8),
         TextField(
           controller: _password,
+          keyboardType: TextInputType.visiblePassword,
           obscureText: _obscurePassword,
           onChanged: (_) {
             if (_passwordError != null) setState(() => _passwordError = null);
@@ -2313,6 +2316,7 @@ class _AuthScreenState extends State<AuthScreen> {
           const SizedBox(height: 8),
           TextField(
             controller: _password,
+            keyboardType: TextInputType.visiblePassword,
             obscureText: _obscurePassword,
             onChanged: _validatePassword,
             decoration: InputDecoration(
@@ -2345,6 +2349,7 @@ class _AuthScreenState extends State<AuthScreen> {
           const SizedBox(height: 8),
           TextField(
             controller: _confirmPassword,
+            keyboardType: TextInputType.visiblePassword,
             obscureText: _obscureConfirmPassword,
             onChanged: (_) {
               if (_confirmPasswordError != null)

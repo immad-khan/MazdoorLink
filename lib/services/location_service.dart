@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
@@ -7,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:http/http.dart' as http;
+import '../data/mock_data.dart' show calculateDistanceKm;
 
 class TwinCityArea {
   final String nameEn;
@@ -202,21 +202,13 @@ class LocationService {
     double minDistance = double.infinity;
 
     for (final area in supportedAreas) {
-      final d = _haversineDistance(lat, lng, area.latitude, area.longitude);
+      final d = calculateDistanceKm(lat, lng, area.latitude, area.longitude);
       if (d < minDistance) {
         minDistance = d;
         nearest = area;
       }
     }
     return nearest;
-  }
-
-  double _haversineDistance(double lat1, double lon1, double lat2, double lon2) {
-    const p = 0.017453292519943295; // pi / 180
-    final a = 0.5 -
-        cos((lat2 - lat1) * p) / 2 +
-        cos(lat1 * p) * cos(lat2 * p) * (1 - cos((lon2 - lon1) * p)) / 2;
-    return 12742 * asin(sqrt(a)); // 2 * R; R = 6371 km
   }
 
   /// Reverse geocode coordinates to extract locality, area, city, and formatted address.

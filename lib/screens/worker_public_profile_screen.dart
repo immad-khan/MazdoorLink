@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../app_state.dart';
 import '../data/mock_data.dart';
+import '../services/location_service.dart';
 import '../services/workers_service.dart';
 import 'mazdoor_flow.dart' show AppRoutes, ConversationArguments, bilingual;
 import 'worker_directory_screen.dart' show visitAvailabilityLabel;
@@ -241,6 +242,17 @@ class _WorkerPublicProfileScreenState extends State<WorkerPublicProfileScreen> {
     final name = worker.name.isNotEmpty
         ? worker.name
         : bilingual(context, 'Worker', 'ورکر');
+    final loc = LocationService.instance.currentLocation;
+    final fallback = (worker.latitude == null || worker.longitude == null)
+        ? coordinatesForArea(worker.area)
+        : null;
+    final wLat = worker.latitude ?? fallback?.lat;
+    final wLng = worker.longitude ?? fallback?.lng;
+    final distKm = worker.distanceKm ??
+        ((wLat != null && wLng != null)
+            ? calculateDistanceKm(loc.latitude, loc.longitude, wLat, wLng)
+            : null);
+
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
@@ -269,7 +281,18 @@ class _WorkerPublicProfileScreenState extends State<WorkerPublicProfileScreen> {
                   textAlign: TextAlign.center,
                 ),
                 Text(worker.categoryLabel(isUrdu)),
-                if (worker.area.isNotEmpty) Text(worker.area),
+                if (worker.area.isNotEmpty || distKm != null)
+                  Text(
+                    [
+                      if (worker.area.isNotEmpty) worker.area,
+                      if (distKm != null)
+                        bilingual(
+                          context,
+                          '${distKm.toStringAsFixed(1)} km away',
+                          '${distKm.toStringAsFixed(1)} کلومیٹر دور',
+                        ),
+                    ].join(' · '),
+                  ),
                 const SizedBox(height: 8),
                 if (worker.isApproved)
                   Chip(
@@ -281,23 +304,47 @@ class _WorkerPublicProfileScreenState extends State<WorkerPublicProfileScreen> {
                 Text(
                   visitAvailabilityLabel(context, worker),
                   textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    color: worker.canRequestVisit
+                        ? const Color(0xFF0D9488)
+                        : Colors.orange.shade800,
+                  ),
                 ),
+                if (!worker.isOnline) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    bilingual(
+                      context,
+                      'This worker is currently offline and cannot receive new visit requests.',
+                      'یہ ورکر اس وقت آف لائن ہے اور نئی معائنہ درخواستیں وصول نہیں کر سکتا۔',
+                    ),
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 12, color: Colors.orange.shade800),
+                  ),
+                ],
               ],
             ),
           ),
         ),
         const SizedBox(height: 12),
         Card(
+          color: const Color(0xFFF0FDFA),
           child: ListTile(
-            leading: const Icon(Icons.info_outline),
+            leading: const Icon(Icons.payments_outlined, color: Color(0xFF0D9488)),
             title: Text(
-              bilingual(context, 'Inspection visits only', 'صرف معائنہ'),
+              bilingual(
+                context,
+                'Visit Fee: Rs. ${kVisitFeePkr.toInt()}',
+                'معائنے کی فیس: ${kVisitFeePkr.toInt()} روپے',
+              ),
+              style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF0F766E)),
             ),
             subtitle: Text(
               bilingual(
                 context,
-                'An inspection visit is free. Repair work is not included.',
-                'معائنہ مفت ہے۔ مرمت کا کام شامل نہیں ہے۔',
+                'Standard visit charge of Rs. ${kVisitFeePkr.toInt()} applies to every worker visit.',
+                'ہر ورکر کے معائنے کے لیے مقررہ فیس ${kVisitFeePkr.toInt()} روپے ہے۔',
               ),
             ),
           ),

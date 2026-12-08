@@ -118,7 +118,7 @@ class VoiceAssistantService {
       _ => 'The user role is unknown.',
     };
 
-    final systemPrompt = '''You are an intent parser for MazdoorLink, a Pakistani home-services app connecting customers with approved plumbers and electricians for inspection visits only.
+    final systemPrompt = '''You are an intent parser for MazdoorLink, a Pakistani home-services app connecting customers with online approved plumbers and electricians within 10 km for inspection visits (Rs. 500 fixed visit fee).
 $roleContext
 
 Parse the user's natural language into a JSON intent. Respond ONLY with valid JSON, no explanation.
@@ -131,8 +131,8 @@ Available intents:
 - {"intent": "navigate_earnings"} — Go to earnings (worker only)
 - {"intent": "navigate_profile"} — Go to profile management
 - {"intent": "navigate_support"} — Go to customer/worker support
-- {"intent": "find_workers", "category": "<plumber|electrician>"} — Show a category directory. Requests to hire, call out or send a worker go here, not to repair booking.
-- {"intent": "check_price"} — Explain that a visit is free and does not book repair work.
+- {"intent": "find_workers", "category": "<plumber|electrician>"} — Show a category directory of online workers within 10 km.
+- {"intent": "check_price"} — Explain that every inspection visit has a fixed fee of Rs. 500.
 - {"intent": "track_worker"} — Show the status of a visit
 - {"intent": "view_notifications"} — View notification preferences
 - {"intent": "view_privacy"} — View privacy settings
@@ -343,13 +343,13 @@ User: "switch to urdu" → {"intent": "change_language", "language": "urdu"}''';
         }
         Navigator.pushNamed(context, AppRoutes.workerDirectory, arguments: trade.key);
         return {
-          'response': 'Showing approved ${trade.en.toLowerCase()} profiles. Choose a worker to request a visit.',
+          'response': 'Showing online ${trade.en.toLowerCase()} profiles within 10 km. Every visit costs Rs. 500.',
           'navigated': true,
         };
 
       case 'check_price':
         return {
-          'response': 'Inspection visits are free. Repair work is not booked or priced in the app.',
+          'response': 'Every inspection visit has a fixed fee of Rs. 500.',
           'navigated': false,
         };
 

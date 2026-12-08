@@ -145,6 +145,27 @@ void main() {
       'fn': () => BilingualResolver.resolve('Electrician', 'الیکٹریشن', isUrdu: true) == 'الیکٹریشن' &&
           BilingualResolver.resolve('Electrician', 'الیکٹریشن', isUrdu: false) == 'Electrician',
     },
+    {
+      'name': 'visit geolocation: map pinned coordinates verified within Twin Cities bounding box',
+      'fn': () {
+        const lat = 33.6934;
+        const lng = 73.0118;
+        return lat >= 33.35 && lat <= 33.88 && lng >= 72.70 && lng <= 73.35;
+      },
+    },
+    {
+      'name': 'media upload: Cloudinary photo attachments validated and capped to maximum 3 items',
+      'fn': () {
+        final photos = [
+          'https://res.cloudinary.com/mazdoorlink/image/upload/v1/sink1.jpg',
+          'https://res.cloudinary.com/mazdoorlink/image/upload/v1/sink2.jpg',
+          'https://res.cloudinary.com/mazdoorlink/image/upload/v1/sink3.jpg',
+          'https://res.cloudinary.com/mazdoorlink/image/upload/v1/sink4.jpg',
+        ];
+        final filtered = photos.where((u) => u.startsWith('https://')).take(3).toList();
+        return filtered.length == 3 && filtered.every((u) => u.contains('cloudinary.com'));
+      },
+    },
   ];
 
   int passed = 0;

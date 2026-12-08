@@ -2,9 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../app_state.dart';
+import '../data/mock_data.dart' show kVisitFeePkr;
 import '../services/safepay_service.dart';
-import '../services/workers_service.dart';
-import 'mazdoor_flow.dart' show bilingual, MzScaffold, AppRoutes;
+import 'mazdoor_flow.dart' show MzScaffold, AppRoutes;
 
 class _ColorStatCard extends StatelessWidget {
   const _ColorStatCard({
@@ -442,57 +442,85 @@ class _EarningsDashboardScreenState extends State<EarningsDashboardScreen> {
             .where('workerId', isEqualTo: workerUid)
             .snapshots(),
         builder: (context, jobsSnapshot) {
-          if (jobsSnapshot.connectionState == ConnectionState.waiting && !jobsSnapshot.hasData) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          if (jobsSnapshot.hasError) {
-            debugPrint('EarningsDashboard jobs stream error: ${jobsSnapshot.error}');
-          }
+          return StreamBuilder<QuerySnapshot>(
+            stream: FirebaseFirestore.instance
+                .collection('visit_requests')
+                .where('workerId', isEqualTo: workerUid)
+                .snapshots(),
+            builder: (context, visitsSnapshot) {
+              if (jobsSnapshot.connectionState == ConnectionState.waiting &&
+                  !jobsSnapshot.hasData &&
+                  visitsSnapshot.connectionState == ConnectionState.waiting &&
+                  !visitsSnapshot.hasData) {
+                return const Center(child: CircularProgressIndicator());
+              }
+              if (jobsSnapshot.hasError) {
+                debugPrint('EarningsDashboard jobs stream error: ${jobsSnapshot.error}');
+              }
+              if (visitsSnapshot.hasError) {
+                debugPrint('EarningsDashboard visits stream error: ${visitsSnapshot.error}');
+              }
 
-          final allDocs = jobsSnapshot.data?.docs ?? [];
+              DateTime parseDate(dynamic d) {
+                if (d is Timestamp) return d.toDate();
+                if (d is DateTime) return d;
+                if (d is String) return DateTime.tryParse(d) ?? DateTime(1970);
+                return DateTime(1970);
+              }
 
-          // Sort all jobs by createdAt descending
-          final sortedDocs = List<QueryDocumentSnapshot>.from(allDocs);
-          sortedDocs.sort((a, b) {
-            final aData = a.data() as Map<String, dynamic>;
-            final bData = b.data() as Map<String, dynamic>;
-            DateTime parseDate(dynamic d) {
-              if (d is Timestamp) return d.toDate();
-              if (d is DateTime) return d;
-              if (d is String) return DateTime.tryParse(d) ?? DateTime(1970);
-              return DateTime(1970);
-            }
-            return parseDate(bData['createdAt']).compareTo(parseDate(aData['createdAt']));
-          });
+              final normalizedItems = <Map<String, dynamic>>[];
 
-          // All completed jobs (case-insensitive)
-          final completedDocs = sortedDocs.where((doc) {
-            final data = doc.data() as Map<String, dynamic>;
-            final status = (data['status']?.toString() ?? '').toLowerCase().trim();
-            return status == 'completed' || status == 'worker_completed' || status == 'paid';
-          }).toList();
+              for (final doc in jobsSnapshot.data?.docs ?? const []) {
+                final data = doc.data() as Map<String, dynamic>;
+                final status = (data['status']?.toString() ?? '').toLowerCase().trim();
+                final isCompleted = status == 'completed' || status == 'worker_completed' || status == 'paid';
+                final isActive = isCompleted ||
+                    status == 'accepted' ||
+                    status == 'working' ||
+                    status == 'arrival_pending' ||
+                    status == 'payment_pending' ||
+                    status == 'worker_payment_pending';
+                if (!isActive) continue;
+                normalizedItems.add({
+                  'descEn': data['descriptionEn']?.toString() ?? 'Service',
+                  'descUr': data['descriptionUr']?.toString() ?? data['descriptionEn']?.toString() ?? 'سروس',
+                  'price': (data['price'] as num?)?.toDouble() ?? 0.0,
+                  'customerName': data['customerName']?.toString() ?? 'Customer',
+                  'isCompleted': isCompleted,
+                  'sortAt': parseDate(data['completedAt'] ?? data['createdAt']),
+                });
+              }
 
-          // Calculate total earnings directly from completed jobs
-          final double totalEarnings = completedDocs.fold<double>(0, (sum, doc) {
-            final data = doc.data() as Map<String, dynamic>;
-            final price = data['price'];
-            return sum + ((price as num?)?.toDouble() ?? 0);
-          });
+              for (final doc in visitsSnapshot.data?.docs ?? const []) {
+                final data = doc.data() as Map<String, dynamic>;
+                final status = (data['status']?.toString() ?? '').toLowerCase().trim();
+                final payStatus = (data['paymentStatus']?.toString() ?? '').toLowerCase().trim();
+                final isCompleted = status == 'completed' || payStatus == 'paid';
+                final isActive = isCompleted || status == 'accepted';
+                if (!isActive) continue;
+                final fee = (data['visitFee'] as num?)?.toDouble() ?? kVisitFeePkr;
+                normalizedItems.add({
+                  'descEn': 'Inspection Visit',
+                  'descUr': 'معائنہ وزٹ',
+                  'price': fee,
+                  'customerName': data['customerName']?.toString() ?? 'Customer',
+                  'isCompleted': isCompleted,
+                  'sortAt': parseDate(data['completedAt'] ?? data['paidAt'] ?? data['createdAt']),
+                });
+              }
 
-          final int completedCount = completedDocs.length;
+              normalizedItems.sort((a, b) =>
+                  (b['sortAt'] as DateTime).compareTo(a['sortAt'] as DateTime));
 
-          // For recent transactions list, show completed and active jobs
-          final jobs = sortedDocs.where((doc) {
-            final data = doc.data() as Map<String, dynamic>;
-            final status = (data['status']?.toString() ?? '').toLowerCase().trim();
-            return status == 'completed' ||
-                status == 'accepted' ||
-                status == 'working' ||
-                status == 'arrival_pending' ||
-                status == 'worker_completed' ||
-                status == 'payment_pending' ||
-                status == 'worker_payment_pending';
-          }).toList();
+              final completedItems =
+                  normalizedItems.where((e) => e['isCompleted'] == true).toList();
+
+              final double totalEarnings = completedItems.fold<double>(
+                0,
+                (total, item) => total + ((item['price'] as num?)?.toDouble() ?? 0),
+              );
+
+              final int completedCount = completedItems.length;
 
               return ListView(
                 children: [
@@ -756,7 +784,7 @@ class _EarningsDashboardScreenState extends State<EarningsDashboardScreen> {
                     ),
                   ),
                   const SizedBox(height: 12),
-                  if (jobs.isEmpty)
+                  if (normalizedItems.isEmpty)
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 32),
                       child: Center(
@@ -769,20 +797,13 @@ class _EarningsDashboardScreenState extends State<EarningsDashboardScreen> {
                       ),
                     )
                   else
-                    ...jobs.map((doc) {
-                      final data = doc.data() as Map<String, dynamic>;
+                    ...normalizedItems.map((item) {
                       final desc = isUrdu
-                          ? (data['descriptionUr']?.toString() ??
-                                data['descriptionEn']?.toString() ??
-                                'Service')
-                          : (data['descriptionEn']?.toString() ??
-                                data['descriptionUr']?.toString() ??
-                                'Service');
-                      final price = (data['price'] as num?)?.toDouble() ?? 0;
-                      final status = (data['status']?.toString() ?? '').toLowerCase().trim();
-                      final customer =
-                          data['customerName']?.toString() ?? 'Customer';
-                      final isCompleted = status == 'completed' || status == 'worker_completed' || status == 'paid';
+                          ? item['descUr'].toString()
+                          : item['descEn'].toString();
+                      final price = (item['price'] as num?)?.toDouble() ?? 0;
+                      final customer = item['customerName'].toString();
+                      final isCompleted = item['isCompleted'] == true;
                       return ListTile(
                         leading: Icon(
                           isCompleted
@@ -811,7 +832,9 @@ class _EarningsDashboardScreenState extends State<EarningsDashboardScreen> {
                 ],
               );
             },
-          ),
-        );
-      }
+          );
+        },
+      ),
+    );
+  }
 }

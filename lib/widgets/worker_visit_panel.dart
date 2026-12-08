@@ -18,6 +18,17 @@ class _WorkerVisitPanelState extends State<WorkerVisitPanel> {
       ? null
       : FirebaseFirestore.instance.collection('users').doc(_uid);
   late final _profile = _user?.snapshots();
+  late final _pendingVisits = _uid == null
+      ? null
+      : FirebaseFirestore.instance
+          .collection('visit_requests')
+          .where('workerId', isEqualTo: _uid)
+          .snapshots()
+          .map(
+            (snap) => snap.docs
+                .where((d) => (d.data()['status']?.toString() ?? '') == 'requested')
+                .length,
+          );
   bool _saving = false;
 
   Future<void> _setAvailable(bool acceptsVisits) async {
@@ -57,11 +68,40 @@ class _WorkerVisitPanelState extends State<WorkerVisitPanel> {
           subtitle: Text(
             bilingual(
               context,
-              'Accept, decline or complete inspection visits',
-              'معائنہ قبول، رد یا مکمل کریں',
+              'Accept, decline or complete Rs. 500 inspection visits',
+              '500 روپے کی معائنہ درخواستیں قبول، رد یا مکمل کریں',
             ),
           ),
-          trailing: const Icon(Icons.chevron_right),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (_pendingVisits != null)
+                StreamBuilder<int>(
+                  stream: _pendingVisits,
+                  builder: (context, snap) {
+                    final count = snap.data ?? 0;
+                    if (count <= 0) return const SizedBox.shrink();
+                    return Container(
+                      margin: const EdgeInsets.only(right: 6),
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF0D9488),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Text(
+                        '$count',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              const Icon(Icons.chevron_right),
+            ],
+          ),
           onTap: () => Navigator.pushNamed(context, AppRoutes.visits),
         ),
         const Divider(height: 1),
@@ -84,8 +124,8 @@ class _WorkerVisitPanelState extends State<WorkerVisitPanel> {
               subtitle: Text(
                 bilingual(
                   context,
-                  'Requests can arrive while you are offline.',
-                  'آف لائن ہونے پر بھی درخواستیں موصول ہو سکتی ہیں۔',
+                  'Stay online to appear within 10 km search and receive Rs. 500 visit requests.',
+                  '10 کلومیٹر سرچ میں آنے اور 500 روپے کی معائنہ درخواستیں لینے کے لیے آن لائن رہیں۔',
                 ),
               ),
             );

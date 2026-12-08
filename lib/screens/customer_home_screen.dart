@@ -24,7 +24,49 @@ class CustomerHomeScreen extends StatefulWidget {
 }
 
 class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
-  late final _workers = widget.workers ?? streamApprovedWorkers();
+  late Stream<List<WorkerModel>> _workers;
+  late AppLocation _lastLocation;
+
+  @override
+  void initState() {
+    super.initState();
+    _lastLocation = LocationService.instance.currentLocation;
+    _workers = _buildWorkersStream(_lastLocation);
+    LocationService.instance.currentLocationNotifier.addListener(_onLocationChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        LocationService.instance.ensureLocationReady(context);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    LocationService.instance.currentLocationNotifier.removeListener(_onLocationChanged);
+    super.dispose();
+  }
+
+  void _onLocationChanged() {
+    if (widget.workers != null || !mounted) return;
+    final next = LocationService.instance.currentLocation;
+    if (next.latitude == _lastLocation.latitude &&
+        next.longitude == _lastLocation.longitude) {
+      return;
+    }
+    setState(() {
+      _lastLocation = next;
+      _workers = _buildWorkersStream(next);
+    });
+  }
+
+  Stream<List<WorkerModel>> _buildWorkersStream(AppLocation loc) =>
+      widget.workers ??
+      streamApprovedWorkers(
+        onlineOnly: true,
+        customerLatitude: loc.latitude,
+        customerLongitude: loc.longitude,
+        maxDistanceKm: kMaxWorkerDistanceKm,
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -177,6 +219,26 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                     fontSize: 22,
                   ),
                 ),
+                const SizedBox(height: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.18),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Text(
+                    bilingual(
+                      context,
+                      'Online workers within 10 km · Rs. 500 / visit',
+                      '10 کلومیٹر میں آن لائن ورکرز · 500 روپے معائنہ فیس',
+                    ),
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
               ],
             ),
           ),
@@ -295,9 +357,24 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 20, 16, 8),
-            child: Text(
-              bilingual(context, 'Browse workers', 'ورکرز دیکھیں'),
-              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Expanded(
+                  child: Text(
+                    bilingual(context, 'Online workers nearby', 'قریبی آن لائن ورکرز'),
+                    style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+                  ),
+                ),
+                Text(
+                  bilingual(context, 'Within 10 km', '10 کلومیٹر کے اندر'),
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF0D9488),
+                  ),
+                ),
+              ],
             ),
           ),
           StreamBuilder<List<WorkerModel>>(
@@ -328,8 +405,8 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                   child: Text(
                     bilingual(
                       context,
-                      'No workers available yet',
-                      'ابھی کوئی ورکر دستیاب نہیں',
+                      'No online workers available within 10 km',
+                      '10 کلومیٹر کے اندر کوئی آن لائن ورکر دستیاب نہیں',
                     ),
                   ),
                 );

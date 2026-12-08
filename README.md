@@ -4,9 +4,9 @@ MazdoorLink is a bilingual English/Urdu Flutter app backed by Firebase. New cust
 
 ## Visit workflow
 
-- **Customer:** Home → Plumber or Electrician → approved workers in that category → worker profile → **Request a Visit**. The customer enters an address, a preferred date/time, and an optional note. The request goes only to that worker. Visit status is visible under **Visits**.
-- **Worker:** Dashboard → **Visit Requests** to accept or decline the proposed time, cancel a confirmed visit, or mark it complete. **Accept new visit requests** can be turned off without hiding the profile or cancelling existing requests. Offline workers can still receive requests if their switch is on.
-- Visits are free in this version. They are stored in `visit_requests`, separate from repair `jobs`, with no checkout, wallet deduction, commission, or automatic repair booking. Only the customer and assigned worker can read a visit's address and note.
+- **Customer:** Home → Plumber or Electrician → online approved workers in that category within **10 km** → worker profile → **Request a Visit**. The customer enters an address, preferred date/time, optional photos/note, and chooses **Cash** or **Safepay** for the standard **Rs. 500** visit fee. The request goes only to that worker. Visit status is visible under **Visits**.
+- **Worker:** Dashboard → go online (requires location enabled) and open **Visit Requests** to accept or decline the proposed time, cancel a confirmed visit, or mark it complete. **Accept new visit requests** can be turned off without cancelling existing requests.
+- Every inspection visit has a fixed **Rs. 500** visit fee (`visit_requests`, separate from legacy repair `jobs`), supporting **Cash** on visit or **Safepay** online checkout, with a 2% platform commission recorded on completion. Only the customer, assigned worker, and admins can read a visit record.
 
 ## Rollout
 

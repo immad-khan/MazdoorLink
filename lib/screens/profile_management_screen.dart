@@ -939,6 +939,7 @@ class _ProfileManagementScreenState extends State<ProfileManagementScreen>
                     // New Password field
                     TextField(
                       controller: newPasswordController,
+                      keyboardType: TextInputType.visiblePassword,
                       obscureText: obscureNew,
                       decoration: InputDecoration(
                         labelText: 'New Password',
@@ -954,6 +955,7 @@ class _ProfileManagementScreenState extends State<ProfileManagementScreen>
                     // Confirm New Password field
                     TextField(
                       controller: confirmPasswordController,
+                      keyboardType: TextInputType.visiblePassword,
                       obscureText: obscureConfirm,
                       decoration: InputDecoration(
                         labelText: 'Confirm New Password',
@@ -969,6 +971,7 @@ class _ProfileManagementScreenState extends State<ProfileManagementScreen>
                       const SizedBox(height: 14),
                       TextField(
                         controller: currentPasswordController,
+                        keyboardType: TextInputType.visiblePassword,
                         obscureText: obscureCurrent,
                         decoration: InputDecoration(
                           labelText: 'Current Password (Required for confirmation)',

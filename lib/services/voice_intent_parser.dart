@@ -1,0 +1,228 @@
+/// Converts common English and Urdu voice commands into a small, explicit set
+/// of app intents. This runs locally: no model, training data, or API key is
+/// needed for the supported commands.
+class VoiceIntentParser {
+  const VoiceIntentParser._();
+
+  static Map<String, dynamic> parse(String input, {String role = 'unknown'}) {
+    final text = input
+        .toLowerCase()
+        .replaceAll(RegExp(r'[.,!?؟؛:]+'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+
+    if (text.isEmpty) return _unknown();
+
+    bool hasAny(Iterable<String> phrases) =>
+        phrases.any((phrase) => text.contains(phrase));
+
+    // Admin dashboard commands are checked before general worker navigation.
+    if (role == 'admin') {
+      if (hasAny(['complaint', 'complaints', 'شکایت', 'شکایات'])) {
+        return {'intent': 'show_complaints'};
+      }
+      if (hasAny([
+        'worker registration',
+        'worker registrations',
+        'pending workers',
+        'show workers',
+        'workers tab',
+        'ورکر رجسٹریشن',
+        'ورکرز',
+      ])) {
+        return {'intent': 'show_workers'};
+      }
+      if (hasAny(['show jobs', 'jobs tab', 'job list', 'ملازمتیں'])) {
+        return {'intent': 'show_jobs'};
+      }
+      if (hasAny([
+        'statistics',
+        'platform stats',
+        'analytics',
+        'revenue',
+        'آمدنی',
+        'اعداد و شمار',
+      ])) {
+        return {'intent': 'show_stats'};
+      }
+    }
+
+    if (text == 'help' ||
+        text == 'commands' ||
+        text == 'مدد' ||
+        hasAny(['what can you do', 'کیا کر سکتے'])) {
+      return {'intent': 'show_help'};
+    }
+
+    if (hasAny([
+      'log out',
+      'logout',
+      'sign out',
+      'لاگ آؤٹ',
+      'باہر نکلیں',
+    ])) {
+      return {'intent': 'logout'};
+    }
+
+    if (hasAny([
+      'sign up as a worker',
+      'register as a worker',
+      'worker sign up',
+    ]) ||
+        (role != 'worker' &&
+            hasAny([
+              'i want to work',
+              'میں کام کرنا چاہتا ہوں',
+              'میں کام کرنا چاہتی ہوں',
+            ]))) {
+      return {'intent': 'signup_as_worker'};
+    }
+    if (hasAny([
+      'sign up as a customer',
+      'register as a customer',
+      'customer sign up',
+    ]) ||
+        (role != 'customer' &&
+            hasAny(['i need a service', 'مجھے سروس چاہیے']))) {
+      return {'intent': 'signup_as_customer'};
+    }
+    if (role == 'worker' && hasAny(['i want to work', 'میں کام کرنا چاہتا ہوں', 'میں کام کرنا چاہتی ہوں'])) {
+      return {'intent': 'navigate_home'};
+    }
+    if (role == 'customer' && hasAny(['i need a service', 'مجھے سروس چاہیے'])) {
+      return {'intent': 'navigate_home'};
+    }
+
+    if (hasAny(['sign in as a worker', 'log in as a worker', 'worker login'])) {
+      return {'intent': 'login_as_worker'};
+    }
+    if (hasAny(['sign in as a customer', 'log in as a customer', 'customer login'])) {
+      return {'intent': 'login_as_customer'};
+    }
+    if (hasAny([
+      'sign in',
+      'log in',
+      'login',
+      'لاگ ان',
+      'سائن اِن',
+    ])) {
+      return {'intent': 'navigate_login'};
+    }
+    if (hasAny([
+      'sign up',
+      'signup',
+      'register',
+      'create an account',
+      'create account',
+      'رجسٹر',
+      'سائن اپ',
+      'اکاؤنٹ بنائیں',
+    ])) {
+      return {'intent': 'navigate_signup'};
+    }
+
+    if (hasAny(['go back', 'back', 'previous page', 'واپس جائیں', 'پیچھے'])) {
+      return {'intent': 'navigate_back'};
+    }
+    if (hasAny(['home', 'go home', 'main screen', 'dashboard', 'ہوم', 'گھر'])) {
+      return {'intent': 'navigate_home'};
+    }
+    if (hasAny([
+      'setting',
+      'preferences',
+      'ترتیبات',
+      'سیٹنگز',
+    ])) {
+      return {'intent': 'navigate_settings'};
+    }
+    if (hasAny(['profile', 'account', 'پروفائل'])) {
+      return {'intent': 'navigate_profile'};
+    }
+    if (hasAny(['privacy', 'پرائیویسی'])) {
+      return {'intent': 'view_privacy'};
+    }
+    if (hasAny(['notification', 'notifications', 'اطلاع', 'نوٹیفکیشن'])) {
+      return {'intent': 'view_notifications'};
+    }
+    if (hasAny(['support', 'customer service', 'help center', 'مدد', 'سپورٹ'])) {
+      return {'intent': 'navigate_support'};
+    }
+    if (hasAny(['chat', 'messages', 'message', 'چیٹ', 'پیغام'])) {
+      return {'intent': 'navigate_chat'};
+    }
+    if (hasAny([
+      'price',
+      'cost',
+      'visit fee',
+      'how much',
+      'قیمت',
+      'کتنے پیسے',
+      'فیس',
+    ])) {
+      return {'intent': 'check_price'};
+    }
+
+    if (hasAny(['urdu', 'اردو'])) {
+      return {'intent': 'change_language', 'language': 'urdu'};
+    }
+    if (hasAny(['english', 'انگریزی'])) {
+      return {'intent': 'change_language', 'language': 'english'};
+    }
+
+    if (hasAny(['earning', 'income', 'kamai', 'آمدنی'])) {
+      return {'intent': 'navigate_earnings'};
+    }
+    if (hasAny(['track', 'tracking', 'visit status', 'location', 'ٹریکنگ'])) {
+      return {'intent': 'track_worker'};
+    }
+
+    final category = _detectCategory(text);
+    if (category != null) {
+      return {'intent': 'find_workers', 'category': category};
+    }
+    if (hasAny([
+      'visit',
+      'visits',
+      'booking',
+      'bookings',
+      'inspection',
+      'معائنہ',
+      'معائنے',
+      'بکنگ',
+      'میرے وزٹ',
+    ])) {
+      return {'intent': 'navigate_bookings'};
+    }
+    if (hasAny(['find workers', 'show workers', 'nearby worker', 'worker nearby'])) {
+      return {'intent': 'find_workers'};
+    }
+
+    return _unknown();
+  }
+
+  static String? _detectCategory(String text) {
+    if (text.contains('plumb') ||
+        text.contains('pipe') ||
+        text.contains('leak') ||
+        text.contains('tap') ||
+        text.contains('پلمبر') ||
+        text.contains('پلمبنگ')) {
+      return 'plumber';
+    }
+    if (text.contains('electric') ||
+        text.contains('wiring') ||
+        text.contains('switch') ||
+        text.contains('socket') ||
+        text.contains('الیکٹریشن') ||
+        text.contains('بجلی')) {
+      return 'electrician';
+    }
+    return null;
+  }
+
+  static Map<String, dynamic> _unknown() => {
+        'intent': 'unknown',
+        'message':
+            'I could not match that command. Try “open visits”, “find a plumber”, or “open settings”.',
+      };
+}

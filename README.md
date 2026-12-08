@@ -18,6 +18,14 @@ firebase deploy --only firestore:rules,firestore:indexes --project YOUR_PROJECT_
 
 The rules stop old clients from creating repair jobs. Existing repair bookings remain accessible under **Repair Bookings** or **Repair booking history** and can still be completed. No data migration is required: past job records and old `skills` fields are left untouched. The app no longer reads or writes skill catalogs. Approved workers who haven't set visit availability are accepting requests by default.
 
+## Voice access
+
+A floating microphone is available throughout the app, including welcome, sign-in, and sign-up. Focus a text field and tap the mic to dictate at the cursor; with no text field focused, it listens for supported app commands such as **“open visits,” “find a plumber,” “show earnings,”** and **“open settings.”** Spoken email addresses and common spoken digits are normalized for email, phone, and CNIC inputs. Password fields deliberately do not accept voice dictation.
+
+Speech recognition uses the platform speech service through `speech_to_text` (English and Urdu where the device/browser provides those locales). Android requests microphone permission at runtime; web speech recognition generally needs a secure browser context and may need network access. The current command parser is local and rule-based: **no custom model or training is required**, and recognized text is not sent to an LLM. Voice currently navigates and dictates; payments, account changes, and other sensitive submissions still require the normal review/confirmation flow.
+
+If richer open-ended language understanding is needed later, use a server-side model proxy rather than shipping a private model API key in the Flutter app.
+
 ## Run and test locally
 
 With Flutter installed and a local `.env` file in the repository root (an empty file is enough for the unit and widget tests):

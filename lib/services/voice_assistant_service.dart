@@ -1,102 +1,156 @@
-import 'dart:async';
-import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:flutter_dotenv/flutter_dotenv.dart';
-import 'package:http/http.dart' as http;
 import 'package:speech_to_text/speech_to_text.dart';
 import 'package:flutter_tts/flutter_tts.dart';
+
 import '../app_state.dart';
 import '../data/mock_data.dart';
 import '../screens/mazdoor_flow.dart';
+import 'voice_intent_parser.dart';
 
 // ─────────────────────────────────────────────
-// Voice Assistant Service — Groq + STT + TTS
+// Local-first voice assistant — platform STT + deterministic intents + TTS
 // ─────────────────────────────────────────────
+
+/// Small bridge for UI actions that belong to a long-lived dashboard state.
+class VoiceCommandRegistry {
+  static ValueChanged<int>? onAdminTabSelected;
+}
 
 class VoiceAssistantService {
   static final VoiceAssistantService _instance = VoiceAssistantService._();
   factory VoiceAssistantService() => _instance;
   VoiceAssistantService._();
 
-  // ── Groq API ──────────────────────────────
-  static String get _groqApiKey => dotenv.env['GROQ_API_KEY'] ?? '';
-  static const String _groqEndpoint =
-      'https://api.groq.com/openai/v1/chat/completions';
-  static const String _model = 'llama-3.3-70b-versatile';
-
-  // ── STT & TTS ──────────────────────────────
   final SpeechToText _stt = SpeechToText();
   final FlutterTts _tts = FlutterTts();
   bool _sttInitialized = false;
   bool _isListening = false;
+  bool _completionSent = true;
+  VoidCallback? _activeOnDone;
 
-  // ── Conversation State Machine ────────────
+  // Kept for the existing conversational-flow API.
   String _currentFlow = '';
   Map<String, dynamic> _flowData = {};
 
   bool get isListening => _isListening;
 
-  // ── Initialize ────────────────────────────
   Future<bool> initialize() async {
     if (!_sttInitialized) {
-      _sttInitialized = await _stt.initialize(
-        onError: (error) {
-          debugPrint('STT Error: ${error.errorMsg}');
-          _isListening = false;
-        },
-        onStatus: (status) {
-          debugPrint('STT Status: $status');
-        },
-      );
+      try {
+        _sttInitialized = await _stt.initialize(
+          onError: (error) {
+            debugPrint('STT Error: ${error.errorMsg}');
+            _finishListening();
+          },
+          onStatus: (status) {
+            debugPrint('STT Status: $status');
+            if (status == 'done' || status == 'notListening') {
+              _finishListening();
+            }
+          },
+        );
+      } catch (error) {
+        debugPrint('STT initialization failed: $error');
+        _sttInitialized = false;
+      }
     }
 
-    await _tts.setLanguage('en-US');
-    await _tts.setSpeechRate(0.5);
-    await _tts.setVolume(1.0);
-    await _tts.setPitch(1.0);
+    try {
+      await _tts.setLanguage('en-US');
+      await _tts.setSpeechRate(0.5);
+      await _tts.setVolume(1.0);
+      await _tts.setPitch(1.0);
+    } catch (error) {
+      debugPrint('TTS initialization failed: $error');
+    }
 
     return _sttInitialized;
   }
 
-  // ── Listen ─────────────────────────────────
-  /// Start listening for speech. Calls [onResult] with partial/final text,
-  /// and [onDone] when recognition completes.
+  /// Returns a locale actually offered by the device speech recognizer when
+  /// possible. A null result asks the platform to use its default locale.
+  Future<String?> preferredLocaleId(String languageCode) async {
+    if (!_sttInitialized && !await initialize()) return null;
+    try {
+      final locales = await _stt.locales();
+      final prefix = languageCode.toLowerCase();
+      for (final locale in locales) {
+        final normalized = locale.localeId.toLowerCase().replaceAll('-', '_');
+        if (normalized == prefix || normalized.startsWith('${prefix}_')) {
+          return locale.localeId;
+        }
+      }
+      if (prefix != 'en') {
+        for (final locale in locales) {
+          final normalized = locale.localeId.toLowerCase().replaceAll('-', '_');
+          if (normalized == 'en' || normalized.startsWith('en_')) {
+            return locale.localeId;
+          }
+        }
+      }
+    } catch (error) {
+      debugPrint('Could not read speech locales: $error');
+    }
+    return null;
+  }
+
+  /// Start listening and deliver partial/final text to [onResult]. [onDone] is
+  /// invoked once when recognition completes or the user stops it.
   Future<void> startListening({
     required ValueChanged<String> onResult,
     required VoidCallback onDone,
-    String locale = 'en_US',
+    String? locale = 'en_US',
   }) async {
+    if (_isListening) await stopListening();
+
     if (!_sttInitialized) {
       final ok = await initialize();
       if (!ok) {
-        onResult('Speech recognition unavailable');
-        onDone();
-        return;
+        throw StateError('Speech recognition is unavailable or microphone permission was denied.');
       }
     }
 
+    _activeOnDone = onDone;
+    _completionSent = false;
     _isListening = true;
-    await _stt.listen(
-      onResult: (result) {
-        onResult(result.recognizedWords);
-        if (result.finalResult) {
-          _isListening = false;
-          onDone();
-        }
-      },
-      localeId: locale,
-      listenFor: const Duration(seconds: 10),
-      pauseFor: const Duration(seconds: 3),
-      listenOptions: SpeechListenOptions(
-        partialResults: true,
-        cancelOnError: true,
-      ),
-    );
+    try {
+      await _stt.listen(
+        onResult: (result) {
+          onResult(result.recognizedWords);
+          if (result.finalResult) _finishListening();
+        },
+        localeId: locale,
+        listenFor: const Duration(seconds: 30),
+        pauseFor: const Duration(seconds: 5),
+        listenOptions: SpeechListenOptions(
+          partialResults: true,
+          cancelOnError: true,
+        ),
+      );
+    } catch (error) {
+      _finishListening();
+      rethrow;
+    }
+  }
+
+  void _finishListening() {
+    _isListening = false;
+    if (_completionSent) return;
+    _completionSent = true;
+    final callback = _activeOnDone;
+    _activeOnDone = null;
+    callback?.call();
   }
 
   Future<void> stopListening() async {
-    _isListening = false;
-    await _stt.stop();
+    if (!_sttInitialized) return;
+    try {
+      await _stt.stop();
+    } catch (error) {
+      debugPrint('Could not stop speech recognition: $error');
+    } finally {
+      _finishListening();
+    }
   }
 
   // ── Speak ──────────────────────────────────
@@ -109,167 +163,17 @@ class VoiceAssistantService {
     await _tts.stop();
   }
 
-  // ── Parse Intent via Groq LLM ─────────────
+  // ── Parse intents locally ──────────────────
+  /// Common commands are resolved on-device. No LLM, custom training, or API
+  /// key is needed, and recognized speech is not sent to an intent service.
   Future<Map<String, dynamic>> parseIntent(String userText, {UserRole? role}) async {
-    final roleContext = switch (role) {
-      UserRole.customer => 'The user is a CUSTOMER looking for an inspection visit, not a repair booking.',
-      UserRole.worker => 'The user is a WORKER managing inspection visit requests and their profile.',
-      UserRole.admin => 'The user is an ADMIN managing the platform.',
-      _ => 'The user role is unknown.',
+    final roleName = switch (role) {
+      UserRole.customer => 'customer',
+      UserRole.worker => 'worker',
+      UserRole.admin => 'admin',
+      _ => 'unknown',
     };
-
-    final systemPrompt = '''You are an intent parser for MazdoorLink, a Pakistani home-services app connecting customers with online approved plumbers and electricians within 10 km for inspection visits (Rs. 500 fixed visit fee).
-$roleContext
-
-Parse the user's natural language into a JSON intent. Respond ONLY with valid JSON, no explanation.
-
-Available intents:
-- {"intent": "navigate_home"} — Go to home screen
-- {"intent": "navigate_settings"} — Go to settings
-- {"intent": "navigate_bookings"} — Go to visits
-- {"intent": "navigate_chat"} — Go to chat
-- {"intent": "navigate_earnings"} — Go to earnings (worker only)
-- {"intent": "navigate_profile"} — Go to profile management
-- {"intent": "navigate_support"} — Go to customer/worker support
-- {"intent": "find_workers", "category": "<plumber|electrician>"} — Show a category directory of online workers within 10 km.
-- {"intent": "check_price"} — Explain that every inspection visit has a fixed fee of Rs. 500.
-- {"intent": "track_worker"} — Show the status of a visit
-- {"intent": "view_notifications"} — View notification preferences
-- {"intent": "view_privacy"} — View privacy settings
-- {"intent": "change_language", "language": "urdu|english"} — Switch language
-- {"intent": "logout"} — Log out
-- {"intent": "show_workers"} — Admin: Show worker registrations tab
-- {"intent": "show_complaints"} — Admin: Show complaints tab
-- {"intent": "show_jobs"} — Admin: Show jobs tab
-- {"intent": "show_stats"} — Admin: Show platform stats
-- {"intent": "unknown", "message": "<helpful response>"} — If you can't parse the intent
-
-If the user mentions a service category, map it:
-- plumber/plumbing/pipe/leak/tap → plumber
-- electrician/electric/wiring/switch/socket → electrician
-- For unsupported categories, ask the user to choose plumber or electrician.
-
-Examples:
-User: "hire a plumber" → {"intent": "find_workers", "category": "plumber"}
-User: "show my visits" → {"intent": "navigate_bookings"}
-User: "mujhe electrician chahiye" → {"intent": "find_workers", "category": "electrician"}
-User: "go to settings" → {"intent": "navigate_settings"}
-User: "switch to urdu" → {"intent": "change_language", "language": "urdu"}''';
-
-    try {
-      final response = await http.post(
-        Uri.parse(_groqEndpoint),
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer $_groqApiKey',
-        },
-        body: jsonEncode({
-          'model': _model,
-          'messages': [
-            {'role': 'system', 'content': systemPrompt},
-            {'role': 'user', 'content': userText},
-          ],
-          'temperature': 0.1,
-          'max_tokens': 150,
-          'response_format': {'type': 'json_object'},
-        }),
-      );
-
-      if (response.statusCode == 200) {
-        final body = jsonDecode(response.body);
-        final content = body['choices'][0]['message']['content'] as String;
-        return jsonDecode(content) as Map<String, dynamic>;
-      } else {
-        debugPrint('Groq API error: ${response.statusCode} — ${response.body}');
-        return _fallbackIntentParse(userText, role: role);
-      }
-    } catch (e) {
-      debugPrint('Groq API exception: $e');
-      return _fallbackIntentParse(userText, role: role);
-    }
-  }
-
-  // ── Fallback Rules-Based Parser ────────────
-  Map<String, dynamic> _fallbackIntentParse(String text, {UserRole? role}) {
-    final lower = text.toLowerCase().trim();
-
-    // Navigation intents
-    if (_match(lower, ['home', 'main', 'ghar'])) {
-      return {'intent': 'navigate_home'};
-    }
-    if (_match(lower, ['setting', 'preferences', 'ترتیبات'])) {
-      return {'intent': 'navigate_settings'};
-    }
-    if (_match(lower, ['booking', 'history', 'orders', 'my visits', 'show visits', 'بکنگ', 'میرے معائنے'])) {
-      return {'intent': 'navigate_bookings'};
-    }
-    if (_match(lower, ['chat', 'message', 'چیٹ'])) {
-      return {'intent': 'navigate_chat'};
-    }
-    if (_match(lower, ['earning', 'income', 'آمدنی', 'kamai'])) {
-      return {'intent': 'navigate_earnings'};
-    }
-    if (_match(lower, ['profile', 'account', 'پروفائل'])) {
-      return {'intent': 'navigate_profile'};
-    }
-    if (_match(lower, ['support', 'help', 'مدد'])) {
-      return {'intent': 'navigate_support'};
-    }
-    if (_match(lower, ['track', 'location', 'ٹریکنگ'])) {
-      return {'intent': 'track_worker'};
-    }
-    if (_match(lower, ['notification', 'اطلاع'])) {
-      return {'intent': 'view_notifications'};
-    }
-    if (_match(lower, ['privacy', 'پرائیویسی'])) {
-      return {'intent': 'view_privacy'};
-    }
-    if (_match(lower, ['logout', 'sign out', 'لاگ آؤٹ'])) {
-      return {'intent': 'logout'};
-    }
-    if (_match(lower, ['urdu', 'اردو'])) {
-      return {'intent': 'change_language', 'language': 'urdu'};
-    }
-    if (_match(lower, ['english', 'انگریزی'])) {
-      return {'intent': 'change_language', 'language': 'english'};
-    }
-
-    if (role == UserRole.admin) {
-      if (_match(lower, ['worker', 'registration'])) {
-        return {'intent': 'show_workers'};
-      }
-      if (_match(lower, ['complaint', 'شکایت'])) {
-        return {'intent': 'show_complaints'};
-      }
-      if (_match(lower, ['stat', 'analytics', 'revenue'])) {
-        return {'intent': 'show_stats'};
-      }
-    }
-
-    if (_match(lower, ['price', 'cost', 'estimate', 'قیمت', 'rate'])) {
-      return {'intent': 'check_price'};
-    }
-    final category = _detectCategory(lower);
-    if (category != null || _match(lower, ['visit', 'worker', 'hire', 'job', 'معائنہ'])) {
-      return {'intent': 'find_workers', 'category': category};
-    }
-
-    return {
-      'intent': 'unknown',
-      'message': 'Sorry, I didn\'t understand. Try "find a plumber" or "show visits".'
-    };
-  }
-
-  bool _match(String text, List<String> keywords) {
-    return keywords.any((k) => text.contains(k));
-  }
-
-  String? _detectCategory(String text) {
-    if (_match(text, ['plumb', 'pipe', 'leak', 'tap', 'پلمبر'])) return 'plumber';
-    if (_match(text, ['electric', 'wiring', 'switch', 'socket', 'الیکٹریشن'])) {
-      return 'electrician';
-    }
-    return null;
+    return VoiceIntentParser.parse(userText, role: roleName);
   }
 
   // ── Action Engine ──────────────────────────
@@ -286,17 +190,63 @@ User: "switch to urdu" → {"intent": "change_language", "language": "urdu"}''';
     switch (intentType) {
       // ── Navigation Intents ───────────────
       case 'navigate_home':
-        final route = role == UserRole.worker
-            ? AppRoutes.workerDashboard
-            : AppRoutes.customerHome;
+        final route = switch (role) {
+          UserRole.worker => AppRoutes.workerDashboard,
+          UserRole.admin => AppRoutes.adminDashboard,
+          UserRole.customer => AppRoutes.customerHome,
+          null => AppRoutes.welcome,
+        };
         Navigator.pushReplacementNamed(context, route);
         return {'response': 'Taking you to the home screen.', 'navigated': true};
+
+      case 'navigate_login':
+        final controller = AppScope.of(context);
+        if (controller.role == null) controller.selectRole(UserRole.customer);
+        Navigator.pushReplacementNamed(context, AppRoutes.login);
+        return {'response': 'Opening sign in.', 'navigated': true};
+
+      case 'login_as_worker':
+        AppScope.of(context).selectRole(UserRole.worker);
+        Navigator.pushReplacementNamed(context, AppRoutes.login);
+        return {'response': 'Opening worker sign in.', 'navigated': true};
+
+      case 'login_as_customer':
+        AppScope.of(context).selectRole(UserRole.customer);
+        Navigator.pushReplacementNamed(context, AppRoutes.login);
+        return {'response': 'Opening customer sign in.', 'navigated': true};
+
+      case 'navigate_signup':
+        final controller = AppScope.of(context);
+        if (controller.role == null) controller.selectRole(UserRole.customer);
+        Navigator.pushReplacementNamed(context, AppRoutes.signup);
+        return {'response': 'Opening sign up.', 'navigated': true};
+
+      case 'signup_as_worker':
+        AppScope.of(context).selectRole(UserRole.worker);
+        Navigator.pushReplacementNamed(context, AppRoutes.signup);
+        return {'response': 'Opening worker registration.', 'navigated': true};
+
+      case 'signup_as_customer':
+        AppScope.of(context).selectRole(UserRole.customer);
+        Navigator.pushReplacementNamed(context, AppRoutes.signup);
+        return {'response': 'Opening customer sign up.', 'navigated': true};
+
+      case 'navigate_back':
+        if (Navigator.of(context).canPop()) {
+          Navigator.of(context).pop();
+          return {'response': 'Going back.', 'navigated': true};
+        }
+        return {'response': 'There is no previous page to return to.', 'navigated': false};
 
       case 'navigate_settings':
         Navigator.pushReplacementNamed(context, AppRoutes.sharedSettings);
         return {'response': 'Opening settings.', 'navigated': true};
 
       case 'navigate_bookings':
+        if (role == UserRole.admin) {
+          VoiceCommandRegistry.onAdminTabSelected?.call(2);
+          return {'response': 'Opening the admin jobs tab.', 'navigated': false};
+        }
         if (role == UserRole.worker) {
           Navigator.pushNamed(context, AppRoutes.visits);
         } else {
@@ -333,6 +283,14 @@ User: "switch to urdu" → {"intent": "change_language", "language": "urdu"}''';
       case 'post_job':
       case 'hire_worker':
       case 'find_workers':
+        if (role == null) {
+          AppScope.of(context).selectRole(UserRole.customer);
+          Navigator.pushReplacementNamed(context, AppRoutes.login);
+          return {
+            'response': 'Please sign in as a customer before requesting a visit.',
+            'navigated': true,
+          };
+        }
         if (role != UserRole.customer) {
           return {'response': 'Switch to customer mode to request a visit.', 'navigated': false};
         }
@@ -424,6 +382,12 @@ User: "switch to urdu" → {"intent": "change_language", "language": "urdu"}''';
           'navigated': false,
           'adminTab': 0,
           'openStats': true
+        };
+
+      case 'show_help':
+        return {
+          'response': 'Try: open home, open visits, find a plumber, show earnings, open chat, open settings, change language, or sign in.',
+          'navigated': false,
         };
 
       // ── Unknown ───────────────────────────

@@ -634,48 +634,6 @@ class RoleBottomNav extends StatelessWidget {
           children: [
             buildItem(0, items[0]),
             buildItem(1, items[1]),
-            // Central Mic Button
-            Expanded(
-              child: GestureDetector(
-                onTap: () {
-                  showModalBottomSheet(
-                    context: context,
-                    isScrollControlled: true,
-                    backgroundColor: Colors.transparent,
-                    builder: (context) => const VoiceOverlaySheet(),
-                  );
-                },
-                child: Container(
-                  transform: Matrix4.translationValues(0.0, -10.0, 0.0),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(4),
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: const Color(0xFF0D9488).withOpacity(0.14),
-                        ),
-                        child: Container(
-                          width: 48,
-                          height: 48,
-                          decoration: const BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: Color(0xFF0D9488),
-                          ),
-                          child: const Icon(
-                            Icons.mic,
-                            color: Colors.white,
-                            size: 26,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
             buildItem(2, items[2]),
             buildItem(3, items[3]),
           ],
@@ -749,7 +707,11 @@ class _VoiceOverlaySheetState extends State<VoiceOverlaySheet>
     }
 
     try {
+      final localeId = await _voiceService.preferredLocaleId(
+        AppScope.of(context).locale.languageCode,
+      );
       await _voiceService.startListening(
+        locale: localeId,
         onResult: (text) {
           if (!mounted) return;
           setState(() => _recognizedText = text);
@@ -799,6 +761,10 @@ class _VoiceOverlaySheetState extends State<VoiceOverlaySheet>
       role: role,
     );
 
+    final adminTab = result['adminTab'];
+    if (adminTab is int) {
+      VoiceCommandRegistry.onAdminTabSelected?.call(adminTab);
+    }
     final response = result['response'] as String? ?? 'Done.';
     final navigated = result['navigated'] as bool? ?? false;
 
@@ -807,7 +773,11 @@ class _VoiceOverlaySheetState extends State<VoiceOverlaySheet>
       _responseText = response;
     });
 
-    await _voiceService.speak(response);
+    try {
+      await _voiceService.speak(response);
+    } catch (_) {
+      // The visible response remains available when platform TTS is absent.
+    }
 
     if (navigated) {
       await Future.delayed(const Duration(milliseconds: 800));
@@ -890,6 +860,12 @@ class _VoiceOverlaySheetState extends State<VoiceOverlaySheet>
             textAlign: TextAlign.center,
             style: TextStyle(fontSize: 14, color: Colors.grey.shade600),
           ),
+          const SizedBox(height: 6),
+          Text(
+            'Focus a text field to dictate; otherwise speak an app command.',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 12, color: Colors.grey.shade500),
+          ),
           const SizedBox(height: 24),
 
           // Wave Visualizer
@@ -928,14 +904,18 @@ class _VoiceOverlaySheetState extends State<VoiceOverlaySheet>
 
           // Mic Button
           GestureDetector(
-            onTap: () {
+            onTap: () async {
               if (isListening) {
-                _voiceService.stopListening();
+                await _voiceService.stopListening();
                 _stopWaves();
-                if (_recognizedText.trim().isNotEmpty) {
-                  _processCommand(_recognizedText.trim());
-                } else {
-                  setState(() => _phase = 'idle');
+                // stopListening also completes the recognizer callback; only
+                // handle a manual stop here if that callback did not run.
+                if (mounted && _phase == 'listening') {
+                  if (_recognizedText.trim().isNotEmpty) {
+                    _processCommand(_recognizedText.trim());
+                  } else {
+                    setState(() => _phase = 'idle');
+                  }
                 }
               } else if (!isProcessing) {
                 _startListening();
@@ -1115,7 +1095,12 @@ class _VoiceOverlaySheetState extends State<VoiceOverlaySheet>
                 _buildPromptChip('"Find a plumber"'),
                 _buildPromptChip('"Show visits"'),
                 _buildPromptChip('"Open settings"'),
-                _buildPromptChip('"Post a job"'),
+                _buildPromptChip('"Check visit fee"'),
+                if (AppScope.of(context).role == null) ...[
+                  _buildPromptChip('"Sign in"'),
+                  _buildPromptChip('"Sign up as a customer"'),
+                  _buildPromptChip('"Sign up as a worker"'),
+                ],
               ],
             ),
           ],
@@ -3143,6 +3128,7 @@ class _AuthScreenState extends State<AuthScreen> {
           const SizedBox(height: 8),
           TextField(
             controller: _password,
+            keyboardType: TextInputType.visiblePassword,
             obscureText: _obscurePassword,
             onChanged: _validatePassword,
             decoration: InputDecoration(
@@ -3172,6 +3158,7 @@ class _AuthScreenState extends State<AuthScreen> {
           const SizedBox(height: 8),
           TextField(
             controller: _confirmPassword,
+            keyboardType: TextInputType.visiblePassword,
             obscureText: _obscureConfirmPassword,
             onChanged: (_) {
               if (_confirmPasswordError != null)
@@ -3348,6 +3335,7 @@ class _AuthScreenState extends State<AuthScreen> {
         const SizedBox(height: 8),
         TextField(
           controller: _password,
+          keyboardType: TextInputType.visiblePassword,
           obscureText: _obscurePassword,
           onChanged: (_) {
             if (_passwordError != null) setState(() => _passwordError = null);
@@ -3620,6 +3608,7 @@ class _AuthScreenState extends State<AuthScreen> {
           const SizedBox(height: 8),
           TextField(
             controller: _password,
+            keyboardType: TextInputType.visiblePassword,
             obscureText: _obscurePassword,
             onChanged: _validatePassword,
             decoration: InputDecoration(
@@ -3652,6 +3641,7 @@ class _AuthScreenState extends State<AuthScreen> {
           const SizedBox(height: 8),
           TextField(
             controller: _confirmPassword,
+            keyboardType: TextInputType.visiblePassword,
             obscureText: _obscureConfirmPassword,
             onChanged: (_) {
               if (_confirmPasswordError != null)

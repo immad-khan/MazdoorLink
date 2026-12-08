@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../app_state.dart';
+import '../data/mock_data.dart' show kVisitFeePkr;
 
 // ─────────────────────────────────────────────────────────────
 // Admin Platform Earnings Screen
@@ -69,44 +70,52 @@ class _AdminEarningsScreenState extends State<AdminEarningsScreen> {
                       .collection('jobs')
                       .snapshots(),
                   builder: (context, jobsSnap) {
-                    if (earningsSnap.connectionState == ConnectionState.waiting &&
-                        jobsSnap.connectionState == ConnectionState.waiting) {
-                      return const Center(
-                        child: CircularProgressIndicator(color: Color(0xFF006B5E)),
-                      );
-                    }
-
-                    // Collect unified commission items
-                    final items = _mergeCommissionRecords(
-                      earningsSnap.data?.docs ?? [],
-                      jobsSnap.data?.docs ?? [],
-                    );
-
-                    final filtered = _filterItems(items);
-
-                    // Compute summary metrics
-                    double totalEarnings = 0;
-                    double totalGrossPaid = 0;
-                    for (final item in filtered) {
-                      totalEarnings += (item['commissionAmount'] as num?)?.toDouble() ?? 0;
-                      totalGrossPaid += (item['totalPaid'] as num?)?.toDouble() ?? 0;
-                    }
-
-                    return ListView.builder(
-                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
-                      itemCount: filtered.length + 1,
-                      itemBuilder: (context, index) {
-                        if (index == 0) {
-                          return _buildHeroAnalyticsCard(
-                            totalEarnings: totalEarnings,
-                            totalGrossPaid: totalGrossPaid,
-                            count: filtered.length,
-                            isUrdu: isUrdu,
+                    return StreamBuilder<QuerySnapshot>(
+                      stream: FirebaseFirestore.instance
+                          .collection('visit_requests')
+                          .snapshots(),
+                      builder: (context, visitsSnap) {
+                        if (earningsSnap.connectionState == ConnectionState.waiting &&
+                            jobsSnap.connectionState == ConnectionState.waiting) {
+                          return const Center(
+                            child: CircularProgressIndicator(color: Color(0xFF006B5E)),
                           );
                         }
 
-                        final item = filtered[index - 1];
-                        return _buildEarningsItemCard(context, item, isUrdu);
+                        // Collect unified commission items
+                        final items = _mergeCommissionRecords(
+                          earningsSnap.data?.docs ?? [],
+                          jobsSnap.data?.docs ?? [],
+                          visitsSnap.data?.docs ?? [],
+                        );
+
+                        final filtered = _filterItems(items);
+
+                        // Compute summary metrics
+                        double totalEarnings = 0;
+                        double totalGrossPaid = 0;
+                        for (final item in filtered) {
+                          totalEarnings += (item['commissionAmount'] as num?)?.toDouble() ?? 0;
+                          totalGrossPaid += (item['totalPaid'] as num?)?.toDouble() ?? 0;
+                        }
+
+                        return ListView.builder(
+                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
+                          itemCount: filtered.length + 1,
+                          itemBuilder: (context, index) {
+                            if (index == 0) {
+                              return _buildHeroAnalyticsCard(
+                                totalEarnings: totalEarnings,
+                                totalGrossPaid: totalGrossPaid,
+                                count: filtered.length,
+                                isUrdu: isUrdu,
+                              );
+                            }
+
+                            final item = filtered[index - 1];
+                            return _buildEarningsItemCard(context, item, isUrdu);
+                          },
+                        );
                       },
                     );
                   },
@@ -1017,14 +1026,16 @@ class _AdminEarningsScreenState extends State<AdminEarningsScreen> {
   List<Map<String, dynamic>> _mergeCommissionRecords(
     List<QueryDocumentSnapshot> earningsDocs,
     List<QueryDocumentSnapshot> jobsDocs,
+    List<QueryDocumentSnapshot> visitsDocs,
   ) {
     final Map<String, Map<String, dynamic>> map = {};
 
     // 1. First add dedicated platform_earnings records
     for (final doc in earningsDocs) {
       final data = Map<String, dynamic>.from(doc.data() as Map<String, dynamic>);
-      final jobId = data['jobId']?.toString() ?? doc.id;
-      map[jobId] = data;
+      final recordId =
+          data['jobId']?.toString() ?? data['visitId']?.toString() ?? doc.id;
+      map[recordId] = data;
     }
 
     // 2. Fallback: Add completed/paid jobs that may have happened prior to earnings collection
@@ -1053,6 +1064,37 @@ class _AdminEarningsScreenState extends State<AdminEarningsScreen> {
               data['categoryKey']?.toString() ??
               'Service Job',
           'categoryKey': data['categoryKey']?.toString() ?? 'general',
+          'totalPaid': totalPaid,
+          'commissionRate': 0.02,
+          'commissionAmount': commission,
+          'paymentMethod': data['paymentMethod']?.toString() ?? 'Cash',
+          'status': 'Deducted from Top-up Balance',
+          'timestamp': data['completedAt'] ?? data['paidAt'] ?? data['createdAt'],
+        };
+      }
+    }
+
+    // 3. Fallback: Add completed/paid Rs. 500 inspection visits
+    for (final doc in visitsDocs) {
+      final data = doc.data() as Map<String, dynamic>;
+      final status = data['status']?.toString().toLowerCase() ?? '';
+      final payStatus = data['paymentStatus']?.toString().toLowerCase() ?? '';
+      final isPaid = status == 'completed' || payStatus == 'paid' || data['paidAt'] != null;
+      if (!isPaid) continue;
+
+      final visitId = doc.id;
+      if (!map.containsKey(visitId)) {
+        final totalPaid = (data['visitFee'] as num?)?.toDouble() ?? kVisitFeePkr;
+        final commission = (data['commissionAmount'] as num?)?.toDouble() ??
+            double.parse((totalPaid * 0.02).toStringAsFixed(2));
+        map[visitId] = {
+          'visitId': visitId,
+          'workerId': data['workerId']?.toString() ?? '',
+          'workerName': data['workerName']?.toString() ?? 'Worker',
+          'customerId': data['customerId']?.toString() ?? '',
+          'customerName': data['customerName']?.toString() ?? 'Customer',
+          'jobTitle': 'Inspection Visit',
+          'categoryKey': data['categoryKey']?.toString() ?? 'visit',
           'totalPaid': totalPaid,
           'commissionRate': 0.02,
           'commissionAmount': commission,

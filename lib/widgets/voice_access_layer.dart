@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../app_state.dart';
 import '../services/voice_assistant_service.dart';
 import '../services/voice_text_insertion.dart';
+import 'voice_language_selector.dart';
 
 /// Tracks the visible route so the global microphone can sit above the bottom
 /// navigation on app pages and stay out of the way of auth page actions.
@@ -299,10 +300,15 @@ class _VoiceDictationSheetState extends State<VoiceDictationSheet> {
   String _error = '';
   bool _listening = false;
   bool _finishing = false;
+  bool _restartingForLanguage = false;
+  late String _speechLanguageCode;
 
   @override
   void initState() {
     super.initState();
+    _speechLanguageCode = _voiceService.preferredSpeechLanguageCode(
+      widget.languageCode,
+    );
     WidgetsBinding.instance.addPostFrameCallback((_) => _startListening());
   }
 
@@ -322,7 +328,7 @@ class _VoiceDictationSheetState extends State<VoiceDictationSheet> {
     });
 
     try {
-      final localeId = await _voiceService.preferredLocaleId(widget.languageCode);
+      final localeId = await _voiceService.preferredLocaleId(_speechLanguageCode);
       await _voiceService.startListening(
         locale: localeId,
         onResult: (text) {
@@ -330,13 +336,34 @@ class _VoiceDictationSheetState extends State<VoiceDictationSheet> {
         },
         onDone: _finishTranscription,
       );
-    } catch (error) {
+    } catch (_) {
       if (!mounted) return;
       setState(() {
         _listening = false;
-        _error = 'Could not start speech recognition. Allow microphone access and try again.';
+        _error = _speechLanguageCode == 'ur'
+            ? 'Could not start Urdu recognition. Check microphone permission and Urdu support in your device speech settings.'
+            : 'Could not start speech recognition. Allow microphone access and try again.';
       });
     }
+  }
+
+  Future<void> _changeSpeechLanguage(String languageCode) async {
+    if (!mounted || _finishing || languageCode == _speechLanguageCode) return;
+    final restartListening = _listening;
+    _restartingForLanguage = true;
+    if (restartListening) await _voiceService.stopListening();
+    if (!mounted) return;
+
+    _voiceService.setPreferredSpeechLanguage(languageCode);
+    setState(() {
+      _speechLanguageCode = languageCode;
+      _listening = false;
+      _transcript = '';
+      _error = '';
+      _finishing = false;
+    });
+    _restartingForLanguage = false;
+    await _startListening();
   }
 
   Future<void> _stopAndFinish() async {
@@ -345,13 +372,13 @@ class _VoiceDictationSheetState extends State<VoiceDictationSheet> {
   }
 
   Future<void> _finishTranscription() async {
-    if (!mounted || _finishing) return;
+    if (!mounted || _finishing || _restartingForLanguage) return;
     _finishing = true;
     final transcript = _transcript.trim();
     if (transcript.isEmpty) {
       setState(() {
         _listening = false;
-        _error = 'No speech detected. Tap the mic to try again.';
+        _error = _voiceService.noSpeechHelp(_speechLanguageCode);
       });
       _finishing = false;
       return;
@@ -425,13 +452,18 @@ class _VoiceDictationSheetState extends State<VoiceDictationSheet> {
             ),
             const SizedBox(height: 6),
             Text(
-              widget.languageCode == 'ur'
-                  ? 'اردو یا انگریزی میں بولیں۔ آپ کا متن منتخب فیلڈ میں شامل ہو جائے گا۔'
-                  : 'Speak in English or Urdu. Your words will be inserted at the cursor.',
+              _speechLanguageCode == 'ur'
+                  ? 'اردو میں بولیں۔ آپ کا متن منتخب فیلڈ میں شامل ہو جائے گا۔'
+                  : 'Speak in English. Your words will be inserted at the cursor.',
               textAlign: TextAlign.center,
               style: TextStyle(color: Colors.grey.shade600, height: 1.4),
             ),
-            const SizedBox(height: 24),
+            const SizedBox(height: 16),
+            VoiceLanguageSelector(
+              selectedLanguageCode: _speechLanguageCode,
+              onChanged: _changeSpeechLanguage,
+            ),
+            const SizedBox(height: 20),
             Material(
               color: _listening ? const Color(0xFFDC2626) : color,
               shape: const CircleBorder(),

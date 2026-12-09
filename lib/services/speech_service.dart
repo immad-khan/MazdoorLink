@@ -11,6 +11,8 @@ class SpeechService {
 
   bool get isEnabled => _enabled;
 
+  String get noSpeechHelp => _voiceService.noSpeechHelp('ur');
+
   Future<void> enableUrduRecognition() async {
     final available = await _voiceService.initialize();
     if (!available) {

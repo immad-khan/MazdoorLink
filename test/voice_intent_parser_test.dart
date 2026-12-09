@@ -25,6 +25,33 @@ void main() {
       );
     });
 
+    test('understands common Urdu and Roman Urdu voice commands', () {
+      expect(
+        VoiceIntentParser.parse('مجھے پلمبر چاہیے', role: 'customer'),
+        {'intent': 'find_workers', 'category': 'plumber'},
+      );
+      expect(
+        VoiceIntentParser.parse('مجھے الیکٹریشن چاہیے', role: 'customer'),
+        {'intent': 'find_workers', 'category': 'electrician'},
+      );
+      expect(
+        VoiceIntentParser.parse('میری بکنگ دکھائیں', role: 'customer')['intent'],
+        'navigate_bookings',
+      );
+      expect(
+        VoiceIntentParser.parse('سیٹنگز کھولیں', role: 'customer')['intent'],
+        'navigate_settings',
+      );
+      expect(
+        VoiceIntentParser.parse('Mujhe plumber chahiye', role: 'customer'),
+        {'intent': 'find_workers', 'category': 'plumber'},
+      );
+      expect(
+        VoiceIntentParser.parse('لاگ ان کریں')['intent'],
+        'navigate_login',
+      );
+    });
+
     test('routes sign-in and role-specific registration commands', () {
       expect(
         VoiceIntentParser.parse('Open sign in')['intent'],

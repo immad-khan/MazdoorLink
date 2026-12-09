@@ -13,6 +13,7 @@ import '../services/sms_service.dart';
 import '../services/workers_service.dart';
 import '../services/voice_assistant_service.dart';
 import '../app_state.dart';
+import '../widgets/voice_language_selector.dart';
 
 // Public typedefs for drop-in compatibility
 typedef _DamageClaimsSheet = AdminDamageClaimsSheet;
@@ -813,6 +814,8 @@ class _AdminVoiceSheetState extends State<AdminVoiceSheet>
   String _recognizedText = '';
   String _responseText = '';
   String _errorText = '';
+  String? _speechLanguageCode;
+  bool _restartingForLanguage = false;
 
   final _voiceService = VoiceAssistantService();
 
@@ -824,13 +827,23 @@ class _AdminVoiceSheetState extends State<AdminVoiceSheet>
   ];
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _speechLanguageCode ??= _voiceService.preferredSpeechLanguageCode(
+      AppScope.of(context).locale.languageCode,
+    );
+  }
+
+  @override
   void initState() {
     super.initState();
     _ring = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 700),
     )..repeat(reverse: true);
-    _startListening();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _startListening();
+    });
   }
 
   @override
@@ -850,7 +863,7 @@ class _AdminVoiceSheetState extends State<AdminVoiceSheet>
 
     try {
       final localeId = await _voiceService.preferredLocaleId(
-        AppScope.of(context).locale.languageCode,
+        _speechLanguageCode ?? 'en',
       );
       await _voiceService.startListening(
         locale: localeId,
@@ -859,24 +872,52 @@ class _AdminVoiceSheetState extends State<AdminVoiceSheet>
           setState(() => _recognizedText = text);
         },
         onDone: () {
-          if (!mounted) return;
+          if (!mounted || _restartingForLanguage) return;
           if (_recognizedText.trim().isNotEmpty) {
             _processCommand(_recognizedText.trim());
           } else {
             setState(() {
               _phase = 'error';
-              _errorText = 'No speech detected.';
+              _errorText = _voiceService.noSpeechHelp(
+                _speechLanguageCode ?? 'en',
+              );
             });
           }
         },
       );
-    } catch (e) {
+    } catch (_) {
       if (!mounted) return;
       setState(() {
         _phase = 'error';
-        _errorText = 'Microphone error.';
+        _errorText = _speechLanguageCode == 'ur'
+            ? 'Could not start Urdu recognition. Check microphone permission and Urdu support in your device speech settings.'
+            : 'Microphone error. Check microphone permission.';
       });
     }
+  }
+
+  Future<void> _changeSpeechLanguage(String languageCode) async {
+    if (!mounted ||
+        _phase == 'processing' ||
+        _phase == 'responded' ||
+        languageCode == _speechLanguageCode) {
+      return;
+    }
+    final restartListening = _phase == 'listening';
+    _restartingForLanguage = true;
+    if (restartListening) await _voiceService.stopListening();
+    if (!mounted) return;
+
+    _voiceService.setPreferredSpeechLanguage(languageCode);
+    setState(() {
+      _speechLanguageCode = languageCode;
+      _phase = 'idle';
+      _recognizedText = '';
+      _responseText = '';
+      _errorText = '';
+    });
+    _restartingForLanguage = false;
+    await _startListening();
   }
 
   Future<void> _processCommand(String text) async {
@@ -962,15 +1003,22 @@ class _AdminVoiceSheetState extends State<AdminVoiceSheet>
             style: TextStyle(fontSize: 13, color: Colors.grey.shade500),
             textAlign: TextAlign.center,
           ),
-          const SizedBox(height: 28),
+          const SizedBox(height: 14),
+          VoiceLanguageSelector(
+            selectedLanguageCode: _speechLanguageCode ?? 'en',
+            onChanged: _changeSpeechLanguage,
+          ),
+          const SizedBox(height: 22),
           GestureDetector(
-            onTap: () {
+            onTap: () async {
               if (isListening) {
-                _voiceService.stopListening();
-                if (_recognizedText.trim().isNotEmpty) {
-                  _processCommand(_recognizedText.trim());
-                } else {
-                  setState(() => _phase = 'idle');
+                await _voiceService.stopListening();
+                if (mounted && _phase == 'listening') {
+                  if (_recognizedText.trim().isNotEmpty) {
+                    _processCommand(_recognizedText.trim());
+                  } else {
+                    setState(() => _phase = 'idle');
+                  }
                 }
               } else if (!isProcessing) {
                 _startListening();

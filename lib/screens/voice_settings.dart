@@ -79,7 +79,7 @@ class _VoiceSettingsState extends State<VoiceSettings> {
                         ScaffoldMessenger.of(context).showSnackBar(
                           SnackBar(
                             content: Text(
-                              transcript.isEmpty ? 'No speech detected.' : transcript,
+                              transcript.isEmpty ? _speechService.noSpeechHelp : transcript,
                             ),
                           ),
                         );

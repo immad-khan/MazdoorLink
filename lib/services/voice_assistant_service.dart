@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 import 'package:flutter_tts/flutter_tts.dart';
@@ -5,6 +8,7 @@ import 'package:flutter_tts/flutter_tts.dart';
 import '../app_state.dart';
 import '../data/mock_data.dart';
 import '../screens/mazdoor_flow.dart';
+import 'speech_locale_selector.dart';
 import 'voice_intent_parser.dart';
 
 // ─────────────────────────────────────────────
@@ -25,8 +29,13 @@ class VoiceAssistantService {
   final FlutterTts _tts = FlutterTts();
   bool _sttInitialized = false;
   bool _isListening = false;
+  String? _preferredSpeechLanguageCode;
   bool _completionSent = true;
   VoidCallback? _activeOnDone;
+  Timer? _notListeningTimer;
+  String? _lastRecognitionError;
+
+  String? get lastRecognitionError => _lastRecognitionError;
 
   // Kept for the existing conversational-flow API.
   String _currentFlow = '';
@@ -34,18 +43,49 @@ class VoiceAssistantService {
 
   bool get isListening => _isListening;
 
+  String preferredSpeechLanguageCode(String appLanguageCode) =>
+      _preferredSpeechLanguageCode ??
+      (appLanguageCode.toLowerCase().startsWith('ur') ? 'ur' : 'en');
+
+  void setPreferredSpeechLanguage(String languageCode) {
+    final normalized = languageCode.toLowerCase();
+    if (normalized == 'ur' || normalized == 'en') {
+      _preferredSpeechLanguageCode = normalized;
+    }
+  }
+
+  String noSpeechHelp(String languageCode) {
+    final error = (_lastRecognitionError ?? '').toLowerCase();
+    if (error.contains('permission') || error.contains('not_allowed')) {
+      return 'Microphone permission is blocked. Allow microphone access in device settings and try again.';
+    }
+    if (languageCode.toLowerCase() == 'ur') {
+      return 'No Urdu speech was recognized. Enable or download Urdu in your device speech-recognition settings, then try again. / اردو آواز نہیں پہچانی گئی؛ فون کی اسپیچ سیٹنگز میں اردو فعال کریں۔';
+    }
+    return 'No speech detected. Check microphone permission and try again.';
+  }
+
   Future<bool> initialize() async {
     if (!_sttInitialized) {
       try {
         _sttInitialized = await _stt.initialize(
           onError: (error) {
+            _lastRecognitionError = error.errorMsg;
             debugPrint('STT Error: ${error.errorMsg}');
             _finishListening();
           },
           onStatus: (status) {
             debugPrint('STT Status: $status');
-            if (status == 'done' || status == 'notListening') {
+            if (status == 'done') {
               _finishListening();
+            } else if (status == 'notListening' && _isListening) {
+              // Some recognizers emit notListening before their final Urdu
+              // result. Give that final result a short chance to arrive first.
+              _notListeningTimer?.cancel();
+              _notListeningTimer = Timer(
+                const Duration(milliseconds: 900),
+                _finishListening,
+              );
             }
           },
         );
@@ -67,31 +107,33 @@ class VoiceAssistantService {
     return _sttInitialized;
   }
 
-  /// Returns a locale actually offered by the device speech recognizer when
-  /// possible. A null result asks the platform to use its default locale.
+  /// Chooses a locale offered by the device recognizer when possible.
+  /// Urdu requests never silently fall back to English; if the recognizer does
+  /// not list Urdu, explicitly request Pakistani Urdu instead.
   Future<String?> preferredLocaleId(String languageCode) async {
-    if (!_sttInitialized && !await initialize()) return null;
     try {
+      if (!_sttInitialized && !await initialize()) {
+        return SpeechLocaleSelector.select(
+          languageCode,
+          const [],
+          useBcp47Fallback: kIsWeb,
+        );
+      }
       final locales = await _stt.locales();
-      final prefix = languageCode.toLowerCase();
-      for (final locale in locales) {
-        final normalized = locale.localeId.toLowerCase().replaceAll('-', '_');
-        if (normalized == prefix || normalized.startsWith('${prefix}_')) {
-          return locale.localeId;
-        }
-      }
-      if (prefix != 'en') {
-        for (final locale in locales) {
-          final normalized = locale.localeId.toLowerCase().replaceAll('-', '_');
-          if (normalized == 'en' || normalized.startsWith('en_')) {
-            return locale.localeId;
-          }
-        }
-      }
+      final selected = SpeechLocaleSelector.select(
+        languageCode,
+        locales.map((locale) => locale.localeId),
+      );
+      debugPrint('Speech locale requested=$languageCode selected=$selected');
+      return selected;
     } catch (error) {
       debugPrint('Could not read speech locales: $error');
+      return SpeechLocaleSelector.select(
+        languageCode,
+        const [],
+        useBcp47Fallback: kIsWeb,
+      );
     }
-    return null;
   }
 
   /// Start listening and deliver partial/final text to [onResult]. [onDone] is
@@ -99,7 +141,7 @@ class VoiceAssistantService {
   Future<void> startListening({
     required ValueChanged<String> onResult,
     required VoidCallback onDone,
-    String? locale = 'en_US',
+    String? locale,
   }) async {
     if (_isListening) await stopListening();
 
@@ -110,6 +152,9 @@ class VoiceAssistantService {
       }
     }
 
+    _notListeningTimer?.cancel();
+    _notListeningTimer = null;
+    _lastRecognitionError = null;
     _activeOnDone = onDone;
     _completionSent = false;
     _isListening = true;
@@ -127,13 +172,15 @@ class VoiceAssistantService {
           cancelOnError: true,
         ),
       );
-    } catch (error) {
+    } catch (_) {
       _finishListening();
       rethrow;
     }
   }
 
   void _finishListening() {
+    _notListeningTimer?.cancel();
+    _notListeningTimer = null;
     _isListening = false;
     if (_completionSent) return;
     _completionSent = true;

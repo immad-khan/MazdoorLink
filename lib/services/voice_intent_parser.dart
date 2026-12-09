@@ -7,7 +7,7 @@ class VoiceIntentParser {
   static Map<String, dynamic> parse(String input, {String role = 'unknown'}) {
     final text = input
         .toLowerCase()
-        .replaceAll(RegExp(r'[.,!?؟؛:]+'), ' ')
+        .replaceAll(RegExp(r'[.,!?؟؛:،]+'), ' ')
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
 
@@ -50,7 +50,13 @@ class VoiceIntentParser {
     if (text == 'help' ||
         text == 'commands' ||
         text == 'مدد' ||
-        hasAny(['what can you do', 'کیا کر سکتے'])) {
+        text == 'مدد کریں' ||
+        hasAny([
+          'کیا کر سکتے',
+          'آپ کیا کر سکتے ہیں',
+          'کیا بول سکتے ہیں',
+          'what can you do',
+        ])) {
       return {'intent': 'show_help'};
     }
 
@@ -59,6 +65,9 @@ class VoiceIntentParser {
       'logout',
       'sign out',
       'لاگ آؤٹ',
+      'لاگ آوٹ',
+      'سائن آؤٹ',
+      'اکاؤنٹ سے نکلیں',
       'باہر نکلیں',
     ])) {
       return {'intent': 'logout'};
@@ -68,12 +77,25 @@ class VoiceIntentParser {
       'sign up as a worker',
       'register as a worker',
       'worker sign up',
+      'ورکر بننا',
+      'ورکر کے طور پر رجسٹر',
+      'کارکن بننا',
+      'مزدور بننا',
     ]) ||
         (role != 'worker' &&
             hasAny([
               'i want to work',
               'میں کام کرنا چاہتا ہوں',
               'میں کام کرنا چاہتی ہوں',
+              'مجھے کام چاہیے',
+              'میں ورکر بننا چاہتا ہوں',
+              'میں ورکر بننا چاہتی ہوں',
+              'main kaam karna chahta hun',
+              'main kaam karna chahti hun',
+              'mein kaam karna chahta hun',
+              'mein kaam karna chahti hun',
+              'mujhe kaam chahiye',
+              'mujhe worker banna hai',
             ]))) {
       return {'intent': 'signup_as_worker'};
     }
@@ -81,22 +103,52 @@ class VoiceIntentParser {
       'sign up as a customer',
       'register as a customer',
       'customer sign up',
+      'کسٹمر بننا',
+      'گاہک بننا',
+      'کسٹمر کے طور پر رجسٹر',
     ]) ||
         (role != 'customer' &&
-            hasAny(['i need a service', 'مجھے سروس چاہیے']))) {
+            hasAny([
+              'i need a service',
+              'مجھے سروس چاہیے',
+              'مجھے ورکر چاہیے',
+              'مجھے مزدور چاہیے',
+              'mujhe service chahiye',
+              'mujhe worker chahiye',
+            ]))) {
       return {'intent': 'signup_as_customer'};
     }
     if (role == 'worker' && hasAny(['i want to work', 'میں کام کرنا چاہتا ہوں', 'میں کام کرنا چاہتی ہوں'])) {
       return {'intent': 'navigate_home'};
     }
-    if (role == 'customer' && hasAny(['i need a service', 'مجھے سروس چاہیے'])) {
+    if (role == 'customer' &&
+        hasAny([
+          'i need a service',
+          'مجھے سروس چاہیے',
+          'مجھے ورکر چاہیے',
+          'مجھے مزدور چاہیے',
+          'mujhe service chahiye',
+          'mujhe worker chahiye',
+        ])) {
       return {'intent': 'navigate_home'};
     }
 
-    if (hasAny(['sign in as a worker', 'log in as a worker', 'worker login'])) {
+    if (hasAny([
+      'sign in as a worker',
+      'log in as a worker',
+      'worker login',
+      'ورکر لاگ ان',
+      'ورکر کے طور پر لاگ ان',
+    ])) {
       return {'intent': 'login_as_worker'};
     }
-    if (hasAny(['sign in as a customer', 'log in as a customer', 'customer login'])) {
+    if (hasAny([
+      'sign in as a customer',
+      'log in as a customer',
+      'customer login',
+      'کسٹمر لاگ ان',
+      'گاہک لاگ ان',
+    ])) {
       return {'intent': 'login_as_customer'};
     }
     if (hasAny([
@@ -105,6 +157,10 @@ class VoiceIntentParser {
       'login',
       'لاگ ان',
       'سائن اِن',
+      'سائن ان',
+      'لاگ ان کریں',
+      'سائن ان کریں',
+      'داخل ہوں',
     ])) {
       return {'intent': 'navigate_login'};
     }
@@ -117,14 +173,34 @@ class VoiceIntentParser {
       'رجسٹر',
       'سائن اپ',
       'اکاؤنٹ بنائیں',
+      'رجسٹر کریں',
+      'رجسٹریشن کریں',
+      'اکاؤنٹ کھولیں',
     ])) {
       return {'intent': 'navigate_signup'};
     }
 
-    if (hasAny(['go back', 'back', 'previous page', 'واپس جائیں', 'پیچھے'])) {
+    if (hasAny([
+      'go back',
+      'back',
+      'previous page',
+      'واپس جائیں',
+      'واپس',
+      'پیچھے جائیں',
+      'پچھلا صفحہ',
+    ])) {
       return {'intent': 'navigate_back'};
     }
-    if (hasAny(['home', 'go home', 'main screen', 'dashboard', 'ہوم', 'گھر'])) {
+    if (hasAny([
+      'home',
+      'go home',
+      'main screen',
+      'dashboard',
+      'ہوم',
+      'گھر',
+      'مرکزی صفحہ',
+      'ڈیش بورڈ',
+    ])) {
       return {'intent': 'navigate_home'};
     }
     if (hasAny([
@@ -132,6 +208,8 @@ class VoiceIntentParser {
       'preferences',
       'ترتیبات',
       'سیٹنگز',
+      'سیٹنگ',
+      'ترتیبات کھولیں',
     ])) {
       return {'intent': 'navigate_settings'};
     }
@@ -190,6 +268,14 @@ class VoiceIntentParser {
       'معائنے',
       'بکنگ',
       'میرے وزٹ',
+      'وزٹ',
+      'میرے کام',
+      'بکنگ دکھائیں',
+      'میری بکنگ',
+      'meri booking',
+      'mere visits',
+      'booking dikhao',
+      'visit dikhao',
     ])) {
       return {'intent': 'navigate_bookings'};
     }
@@ -206,7 +292,10 @@ class VoiceIntentParser {
         text.contains('leak') ||
         text.contains('tap') ||
         text.contains('پلمبر') ||
-        text.contains('پلمبنگ')) {
+        text.contains('پلمبنگ') ||
+        text.contains('پائپ') ||
+        text.contains('نل') ||
+        text.contains('لیکج')) {
       return 'plumber';
     }
     if (text.contains('electric') ||
@@ -214,7 +303,10 @@ class VoiceIntentParser {
         text.contains('switch') ||
         text.contains('socket') ||
         text.contains('الیکٹریشن') ||
-        text.contains('بجلی')) {
+        text.contains('بجلی') ||
+        text.contains('الیکٹرک') ||
+        text.contains('تار') ||
+        text.contains('سوئچ')) {
       return 'electrician';
     }
     return null;

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../app_state.dart';
 import '../app_theme.dart';
 import '../services/voice_assistant_service.dart';
+import '../widgets/voice_language_selector.dart';
 
 class VoiceNavigationScreen extends StatefulWidget {
   const VoiceNavigationScreen({super.key});
@@ -18,6 +19,16 @@ class _VoiceNavigationScreenState extends State<VoiceNavigationScreen> {
   String _recognizedCommand = '';
   String _response = '';
   String _error = '';
+  String? _speechLanguageCode;
+  bool _restartingForLanguage = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _speechLanguageCode ??= _voiceService.preferredSpeechLanguageCode(
+      AppScope.of(context).locale.languageCode,
+    );
+  }
 
   @override
   void dispose() {
@@ -32,7 +43,9 @@ class _VoiceNavigationScreenState extends State<VoiceNavigationScreen> {
         final phrase = _recognizedCommand.trim();
         setState(() => _listening = false);
         if (phrase.isEmpty) {
-          setState(() => _error = 'No speech detected. Tap the mic and try again.');
+          setState(() {
+            _error = _voiceService.noSpeechHelp(_speechLanguageCode ?? 'en');
+          });
         } else {
           await _processCommand(phrase);
         }
@@ -50,7 +63,7 @@ class _VoiceNavigationScreenState extends State<VoiceNavigationScreen> {
 
     try {
       final localeId = await _voiceService.preferredLocaleId(
-        AppScope.of(context).locale.languageCode,
+        _speechLanguageCode ?? 'en',
       );
       await _voiceService.startListening(
         locale: localeId,
@@ -58,11 +71,13 @@ class _VoiceNavigationScreenState extends State<VoiceNavigationScreen> {
           if (mounted) setState(() => _recognizedCommand = text);
         },
         onDone: () {
-          if (!mounted) return;
+          if (!mounted || _restartingForLanguage) return;
           final phrase = _recognizedCommand.trim();
           setState(() => _listening = false);
           if (phrase.isEmpty) {
-            setState(() => _error = 'No speech detected. Tap the mic and try again.');
+            setState(() {
+              _error = _voiceService.noSpeechHelp(_speechLanguageCode ?? 'en');
+            });
           } else {
             _processCommand(phrase);
           }
@@ -72,9 +87,31 @@ class _VoiceNavigationScreenState extends State<VoiceNavigationScreen> {
       if (!mounted) return;
       setState(() {
         _listening = false;
-        _error = 'Microphone unavailable. Allow microphone access and try again.';
+        _error = _speechLanguageCode == 'ur'
+            ? 'Could not start Urdu recognition. Check microphone permission and Urdu support in your device speech settings.'
+            : 'Microphone unavailable. Allow microphone access and try again.';
       });
     }
+  }
+
+  Future<void> _changeSpeechLanguage(String languageCode) async {
+    if (!mounted || _processing || languageCode == _speechLanguageCode) return;
+    final restartListening = _listening;
+    _restartingForLanguage = true;
+    if (restartListening) await _voiceService.stopListening();
+    if (!mounted) return;
+
+    _voiceService.setPreferredSpeechLanguage(languageCode);
+    setState(() {
+      _speechLanguageCode = languageCode;
+      _listening = false;
+      _processing = false;
+      _recognizedCommand = '';
+      _response = '';
+      _error = '';
+    });
+    _restartingForLanguage = false;
+    await _toggleListening();
   }
 
   Future<void> _processCommand(String text) async {
@@ -114,7 +151,6 @@ class _VoiceNavigationScreenState extends State<VoiceNavigationScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final isUrdu = AppScope.of(context).isUrdu;
     final primary = Theme.of(context).colorScheme.primary;
 
     return Scaffold(
@@ -156,7 +192,9 @@ class _VoiceNavigationScreenState extends State<VoiceNavigationScreen> {
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            isUrdu ? 'اردو یا انگریزی میں بولیں' : 'Speak in English or Urdu',
+                            (_speechLanguageCode ?? 'en') == 'ur'
+                                ? 'اردو منتخب ہے'
+                                : 'English selected',
                             style: TextStyle(color: AppTheme.lightText),
                           ),
                         ],
@@ -165,7 +203,12 @@ class _VoiceNavigationScreenState extends State<VoiceNavigationScreen> {
                   ],
                 ),
               ),
-              const SizedBox(height: 24),
+              const SizedBox(height: 16),
+              VoiceLanguageSelector(
+                selectedLanguageCode: _speechLanguageCode ?? 'en',
+                onChanged: _changeSpeechLanguage,
+              ),
+              const SizedBox(height: 20),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 28),
                 decoration: BoxDecoration(

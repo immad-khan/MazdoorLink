@@ -34,6 +34,7 @@ import '../services/smtp_service.dart';
 import '../services/sms_service.dart';
 import '../services/voice_assistant_service.dart';
 import '../services/location_service.dart';
+import '../widgets/voice_language_selector.dart';
 import 'cancel_job_screen.dart';
 import 'customer_support_screen.dart';
 import 'worker_support_screen.dart';
@@ -657,12 +658,22 @@ class _VoiceOverlaySheetState extends State<VoiceOverlaySheet>
   String _recognizedText = '';
   String _responseText = '';
   String _errorText = '';
+  String? _speechLanguageCode;
+  bool _restartingForLanguage = false;
 
   late List<AnimationController> _waveControllers;
   late AnimationController _pulseController;
   late Animation<double> _pulseAnim;
 
   final _voiceService = VoiceAssistantService();
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _speechLanguageCode ??= _voiceService.preferredSpeechLanguageCode(
+      AppScope.of(context).locale.languageCode,
+    );
+  }
 
   @override
   void initState() {
@@ -681,8 +692,10 @@ class _VoiceOverlaySheetState extends State<VoiceOverlaySheet>
     _pulseAnim = Tween<double>(begin: 1.0, end: 1.15).animate(
       CurvedAnimation(parent: _pulseController, curve: Curves.easeInOut),
     );
-    // Auto-start listening when sheet opens
-    _startListening();
+    // Wait until inherited app locale/context are available before listening.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _startListening();
+    });
   }
 
   @override
@@ -708,7 +721,7 @@ class _VoiceOverlaySheetState extends State<VoiceOverlaySheet>
 
     try {
       final localeId = await _voiceService.preferredLocaleId(
-        AppScope.of(context).locale.languageCode,
+        _speechLanguageCode ?? 'en',
       );
       await _voiceService.startListening(
         locale: localeId,
@@ -717,26 +730,53 @@ class _VoiceOverlaySheetState extends State<VoiceOverlaySheet>
           setState(() => _recognizedText = text);
         },
         onDone: () {
-          if (!mounted) return;
+          if (!mounted || _restartingForLanguage) return;
           if (_recognizedText.trim().isNotEmpty) {
             _processCommand(_recognizedText.trim());
           } else {
             setState(() {
               _phase = 'error';
-              _errorText = 'No speech detected. Tap mic to try again.';
+              _errorText = _voiceService.noSpeechHelp(
+                _speechLanguageCode ?? 'en',
+              );
             });
             _stopWaves();
           }
         },
       );
-    } catch (e) {
+    } catch (_) {
       if (!mounted) return;
       setState(() {
         _phase = 'error';
-        _errorText = 'Microphone not available. Check permissions.';
+        _errorText = _speechLanguageCode == 'ur'
+            ? 'Could not start Urdu recognition. Check microphone permission and Urdu support in your device speech settings.'
+            : 'Microphone not available. Check permissions.';
       });
       _stopWaves();
     }
+  }
+
+  Future<void> _changeSpeechLanguage(String languageCode) async {
+    if (!mounted ||
+        _phase == 'processing' ||
+        languageCode == _speechLanguageCode) {
+      return;
+    }
+    final restartListening = _phase == 'listening';
+    _restartingForLanguage = true;
+    if (restartListening) await _voiceService.stopListening();
+    if (!mounted) return;
+
+    _voiceService.setPreferredSpeechLanguage(languageCode);
+    setState(() {
+      _speechLanguageCode = languageCode;
+      _phase = 'idle';
+      _recognizedText = '';
+      _responseText = '';
+      _errorText = '';
+    });
+    _restartingForLanguage = false;
+    await _startListening();
   }
 
   void _stopWaves() {
@@ -866,7 +906,12 @@ class _VoiceOverlaySheetState extends State<VoiceOverlaySheet>
             textAlign: TextAlign.center,
             style: TextStyle(fontSize: 12, color: Colors.grey.shade500),
           ),
-          const SizedBox(height: 24),
+          const SizedBox(height: 16),
+          VoiceLanguageSelector(
+            selectedLanguageCode: _speechLanguageCode ?? 'en',
+            onChanged: _changeSpeechLanguage,
+          ),
+          const SizedBox(height: 20),
 
           // Wave Visualizer
           SizedBox(

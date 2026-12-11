@@ -11,6 +11,7 @@ enum VisitFailure {
   invalidDetails,
   statusChanged,
   timePassed,
+  responseWindowExpired,
 }
 
 class VisitException implements Exception {
@@ -103,6 +104,7 @@ class FirestoreVisitRepository implements VisitRepository {
                 paidAt: _parseOptionalDateTime(data['paidAt']),
                 completedAt: _parseOptionalDateTime(data['completedAt']),
                 safepayTracker: data['safepayTracker'] as String?,
+                createdAt: _parseOptionalDateTime(data['createdAt']),
               ));
             } catch (_) {}
           }
@@ -184,11 +186,18 @@ class FirestoreVisitRepository implements VisitRepository {
           !visit.status.nextStatuses(asWorker: asWorker).contains(next)) {
         throw const VisitException(VisitFailure.statusChanged);
       }
-      if (next == VisitStatus.accepted &&
-          !(data!['preferredAt'] as Timestamp).toDate().isAfter(
-            DateTime.now(),
-          )) {
-        throw const VisitException(VisitFailure.timePassed);
+      if (next == VisitStatus.accepted) {
+        final now = DateTime.now();
+        final createdAt = data?['createdAt'];
+        if (createdAt is! Timestamp ||
+            !now.isBefore(
+              createdAt.toDate().add(VisitRequest.workerResponseWindow),
+            )) {
+          throw const VisitException(VisitFailure.responseWindowExpired);
+        }
+        if (!(data!['preferredAt'] as Timestamp).toDate().isAfter(now)) {
+          throw const VisitException(VisitFailure.timePassed);
+        }
       }
 
       paymentMethod = data?['paymentMethod'] as String? ?? visit.paymentMethod;

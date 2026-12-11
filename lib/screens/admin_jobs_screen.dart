@@ -82,6 +82,7 @@ class _JobsTabState extends State<JobsTab> {
                   final st = data['status']?.toString();
                   return st != 'completed' &&
                       st != 'scheduled' &&
+                      st != 'expired' &&
                       st != 'rejected' &&
                       st != 'declined' &&
                       st != 'cancelled' &&
@@ -96,6 +97,7 @@ class _JobsTabState extends State<JobsTab> {
                 final cancelledJobs = allItems.where((data) {
                   final st = data['status']?.toString();
                   return st == 'cancelled' ||
+                      st == 'expired' ||
                       st == 'rejected' ||
                       st == 'declined' ||
                       st == 'arrival_declined';

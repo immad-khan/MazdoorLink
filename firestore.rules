@@ -116,10 +116,11 @@ service cloud.firestore {
       return (visit.customerId == request.auth.uid &&
               visit.status in ['requested', 'accepted'] && next == 'cancelled') ||
              (visit.workerId == request.auth.uid && (
-               (visit.status == 'requested' && (
-                 next == 'declined' || (next == 'accepted' && visit.preferredAt > request.time &&
-                   isApprovedWorker(get(/databases/$(database)/documents/users/$(request.auth.uid)).data))
-               )) ||
+               (visit.status == 'requested' && visit.createdAt is timestamp &&
+                 visit.createdAt + duration.value(5, 'm') > request.time && (
+                   next == 'declined' || (next == 'accepted' && visit.preferredAt > request.time &&
+                     isApprovedWorker(get(/databases/$(database)/documents/users/$(request.auth.uid)).data))
+                 )) ||
                (visit.status == 'accepted' && next in ['completed', 'cancelled'])
              ));
     }

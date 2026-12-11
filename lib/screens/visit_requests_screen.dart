@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -24,6 +26,42 @@ class _VisitRequestsScreenState extends State<VisitRequestsScreen> {
   bool? _asWorker;
   late Stream<List<VisitRequest>> _visits;
   final _updating = <String>{};
+  Timer? _expiryTimer;
+  DateTime? _expiryTimerDeadline;
+
+  void _scheduleExpiryRefresh(List<VisitRequest> visits) {
+    final now = DateTime.now();
+    DateTime? nextDeadline;
+    for (final visit in visits) {
+      final deadline = visit.responseDeadline;
+      if (visit.status != VisitStatus.requested ||
+          deadline == null ||
+          !deadline.isAfter(now)) {
+        continue;
+      }
+      if (nextDeadline == null || deadline.isBefore(nextDeadline)) {
+        nextDeadline = deadline;
+      }
+    }
+
+    if (nextDeadline == _expiryTimerDeadline) return;
+    _expiryTimer?.cancel();
+    _expiryTimerDeadline = nextDeadline;
+    if (nextDeadline == null) return;
+
+    final delay = nextDeadline.difference(DateTime.now());
+    _expiryTimer = Timer(delay.isNegative ? Duration.zero : delay, () {
+      _expiryTimer = null;
+      _expiryTimerDeadline = null;
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _expiryTimer?.cancel();
+    super.dispose();
+  }
 
   @override
   void didChangeDependencies() {
@@ -208,7 +246,14 @@ class _VisitRequestsScreenState extends State<VisitRequestsScreen> {
                 if (!snapshot.hasData) {
                   return const Center(child: CircularProgressIndicator());
                 }
-                final visits = snapshot.data!;
+                final allVisits = snapshot.data!;
+                _scheduleExpiryRefresh(allVisits);
+                final now = DateTime.now();
+                final visits = asWorker
+                    ? allVisits
+                          .where((visit) => visit.statusAt(now) != VisitStatus.expired)
+                          .toList()
+                    : allVisits;
                 if (visits.isEmpty) {
                   return Center(
                     child: Padding(
@@ -230,9 +275,11 @@ class _VisitRequestsScreenState extends State<VisitRequestsScreen> {
                     ),
                   );
                 }
-                bool active(VisitRequest visit) =>
-                    visit.status == VisitStatus.requested ||
-                    visit.status == VisitStatus.accepted;
+                bool active(VisitRequest visit) {
+                  final status = visit.statusAt(DateTime.now());
+                  return status == VisitStatus.requested ||
+                      status == VisitStatus.accepted;
+                }
                 final ordered = [
                   ...visits.where(active),
                   ...visits.where((visit) => !active(visit)),
@@ -279,11 +326,13 @@ class _VisitCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final name = asWorker ? visit.customerName : visit.workerName;
-    final timePassed = !visit.preferredAt.isAfter(DateTime.now());
-    final actions = visit.status
+    final now = DateTime.now();
+    final currentStatus = visit.statusAt(now);
+    final timePassed = !visit.preferredAt.isAfter(now);
+    final actions = currentStatus
         .nextStatuses(asWorker: asWorker)
         .where((status) => !timePassed || status != VisitStatus.accepted);
-    final statusLabel = switch (visit.status) {
+    final statusLabel = switch (currentStatus) {
       VisitStatus.requested =>
         asWorker
             ? bilingual(context, 'Requested', 'درخواست موصول ہوئی')
@@ -292,8 +341,9 @@ class _VisitCard extends StatelessWidget {
       VisitStatus.declined => bilingual(context, 'Declined', 'مسترد'),
       VisitStatus.cancelled => bilingual(context, 'Cancelled', 'منسوخ'),
       VisitStatus.completed => bilingual(context, 'Completed', 'مکمل'),
+      VisitStatus.expired => bilingual(context, 'Expired', 'مدت ختم ہو گئی'),
     };
-    final timeLabel = switch (visit.status) {
+    final timeLabel = switch (currentStatus) {
       VisitStatus.accepted || VisitStatus.completed => bilingual(
         context,
         'Visit time',
@@ -455,18 +505,25 @@ class _VisitCard extends StatelessWidget {
                 ),
               ),
             ],
-            if (visit.status == VisitStatus.requested && timePassed) ...[
+            if (currentStatus == VisitStatus.expired ||
+                (currentStatus == VisitStatus.requested && timePassed)) ...[
               const SizedBox(height: 6),
               Text(
-                bilingual(
-                  context,
-                  'The requested time has passed.',
-                  'درخواست میں دیا گیا وقت گزر چکا ہے۔',
-                ),
+                currentStatus == VisitStatus.expired
+                    ? bilingual(
+                        context,
+                        'This request expired after five minutes without a response.',
+                        'جواب نہ ملنے پر یہ درخواست پانچ منٹ بعد ختم ہو گئی۔',
+                      )
+                    : bilingual(
+                        context,
+                        'The requested time has passed.',
+                        'درخواست میں دیا گیا وقت گزر چکا ہے۔',
+                      ),
               ),
             ],
             if ((!asWorker &&
-                    visit.status == VisitStatus.accepted &&
+                    currentStatus == VisitStatus.accepted &&
                     visit.paymentMethod == 'Safepay' &&
                     !visit.isPaid &&
                     onPaySafepay != null) ||
@@ -477,7 +534,7 @@ class _VisitCard extends StatelessWidget {
                 runSpacing: 4,
                 children: [
                   if (!asWorker &&
-                      visit.status == VisitStatus.accepted &&
+                      currentStatus == VisitStatus.accepted &&
                       visit.paymentMethod == 'Safepay' &&
                       !visit.isPaid &&
                       onPaySafepay != null)
@@ -615,6 +672,7 @@ class _VisitCard extends StatelessWidget {
           'Mark visit complete',
           'معائنہ مکمل کریں',
         ),
-        VisitStatus.requested => throw ArgumentError.value(action),
+        VisitStatus.requested || VisitStatus.expired =>
+          throw ArgumentError.value(action),
       };
 }

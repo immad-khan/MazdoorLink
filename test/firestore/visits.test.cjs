@@ -173,6 +173,22 @@ test('a visit cannot be accepted after its preferred time has passed', async () 
   await assertSucceeds(change('worker', 'declined'));
 });
 
+test('workers cannot accept or decline an unanswered request after five minutes', async () => {
+  await environment.withSecurityRulesDisabled(async (context) => {
+    await setDoc(
+      doc(context.firestore(), 'visit_requests', 'expired'),
+      payload({
+        createdAt: Timestamp.fromMillis(Date.now() - 5 * 60 * 1000 - 10_000),
+      }),
+    );
+  });
+  await assertFails(change('worker', 'accepted', {}, 'expired'));
+  await assertFails(change('worker', 'declined', {}, 'expired'));
+
+  await assertSucceeds(setDoc(visitRef('customer', 'fresh'), payload()));
+  await assertSucceeds(change('worker', 'accepted', {}, 'fresh'));
+});
+
 test('users may apply for worker approval, but cannot grant themselves approval or admin role', async () => {
   const ref = doc(db('customer'), 'users', 'customer');
   await assertFails(updateDoc(ref, { role: 'admin' }));

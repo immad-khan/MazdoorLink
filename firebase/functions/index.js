@@ -7,9 +7,10 @@
 // (requires firebase-tools: `npm i -g firebase-tools`, then `firebase login`)
 
 const { onDocumentCreated } = require('firebase-functions/v2/firestore');
+const { onSchedule } = require('firebase-functions/v2/scheduler');
 const { onCall, HttpsError } = require('firebase-functions/v2/https');
 const { initializeApp } = require('firebase-admin/app');
-const { getFirestore } = require('firebase-admin/firestore');
+const { FieldValue, getFirestore } = require('firebase-admin/firestore');
 const { getMessaging } = require('firebase-admin/messaging');
 const nodemailer = require('nodemailer');
 
@@ -102,4 +103,54 @@ exports.sendMessageNotification = onDocumentCreated(
 
     await getMessaging().send(message);
   }
+);
+
+// Close unanswered worker visit requests after their five-minute response window.
+// The worker UI hides requests at the deadline immediately; this scheduled
+// cleanup gives customers a durable `expired` status even when nobody is online.
+exports.expireUnansweredVisitRequests = onSchedule(
+  { schedule: 'every 1 minutes', timeZone: 'UTC', maxInstances: 1 },
+  async () => {
+    const db = getFirestore();
+    const cutoff = new Date(Date.now() - 5 * 60 * 1000);
+    const staleRequests = await db
+      .collection('visit_requests')
+      .where('status', '==', 'requested')
+      .where('createdAt', '<=', cutoff)
+      .orderBy('createdAt', 'asc')
+      .limit(200)
+      .get();
+
+    if (staleRequests.empty) return;
+
+    // Re-read each request transactionally so a concurrent accept/cancel is
+    // never overwritten by this background expiration pass.
+    const results = await Promise.all(staleRequests.docs.map((request) =>
+      db.runTransaction(async (transaction) => {
+        const current = await transaction.get(request.ref);
+        if (!current.exists) return false;
+        const data = current.data();
+        const createdAt = data.createdAt;
+        if (
+          data.status !== 'requested' ||
+          !createdAt ||
+          typeof createdAt.toMillis !== 'function' ||
+          createdAt.toMillis() > cutoff.getTime()
+        ) {
+          return false;
+        }
+
+        transaction.update(request.ref, {
+          status: 'expired',
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+        return true;
+      }),
+    ));
+
+    const expiredCount = results.filter(Boolean).length;
+    if (expiredCount > 0) {
+      console.log(`Expired ${expiredCount} unanswered visit request(s).`);
+    }
+  },
 );

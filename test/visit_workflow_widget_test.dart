@@ -196,4 +196,67 @@ void main() {
     expect(repository.updatedTo, VisitStatus.accepted);
     expect(find.text('Mark visit complete'), findsNothing);
   });
+
+  testWidgets(
+    'workers no longer see requests after the five-minute response window',
+    (tester) async {
+      final createdAt = DateTime.now().subtract(const Duration(minutes: 5));
+      final repository = _VisitFake()
+        ..visits = [
+          VisitRequest(
+            id: 'expired-request',
+            customerName: 'Sara',
+            workerName: 'Ali Plumber',
+            address: '23 Example Street',
+            preferredAt: DateTime.now().add(const Duration(hours: 2)),
+            note: '',
+            status: VisitStatus.requested,
+            createdAt: createdAt,
+          ),
+        ];
+      await tester.pumpWidget(
+        _app(VisitRequestsScreen(repository: repository), role: UserRole.worker),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text(
+          'No visit requests yet. New requests from customers will appear here.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Sara'), findsNothing);
+      expect(find.text('Accept visit'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'customers see unanswered requests marked expired after five minutes',
+    (tester) async {
+      final repository = _VisitFake()
+        ..visits = [
+          VisitRequest(
+            id: 'expired-request',
+            customerName: 'Sara',
+            workerName: 'Ali Plumber',
+            address: '23 Example Street',
+            preferredAt: DateTime.now().add(const Duration(hours: 2)),
+            note: '',
+            status: VisitStatus.requested,
+            createdAt: DateTime.now().subtract(const Duration(minutes: 5)),
+          ),
+        ];
+      await tester.pumpWidget(
+        _app(VisitRequestsScreen(repository: repository)),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Expired'), findsOneWidget);
+      expect(
+        find.text('This request expired after five minutes without a response.'),
+        findsOneWidget,
+      );
+      expect(find.text('Cancel visit'), findsNothing);
+    },
+  );
 }

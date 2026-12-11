@@ -60,6 +60,64 @@ void main() {
     },
   );
 
+  test(
+    'unanswered requests expire five minutes after creation, not appointment time',
+    () {
+      final request = VisitRequest(
+        id: 'visit',
+        customerName: 'Sara',
+        workerName: 'Ali',
+        address: '23 Example Street',
+        preferredAt: now.add(const Duration(days: 1)),
+        note: '',
+        status: VisitStatus.requested,
+        createdAt: now,
+      );
+      final deadline = now.add(const Duration(minutes: 5));
+
+      expect(VisitRequest.workerResponseWindow, const Duration(minutes: 5));
+      expect(request.responseDeadline, deadline);
+      expect(
+        request.isResponseExpiredAt(
+          deadline.subtract(const Duration(microseconds: 1)),
+        ),
+        isFalse,
+      );
+      expect(request.isResponseExpiredAt(deadline), isTrue);
+      expect(request.statusAt(deadline), VisitStatus.expired);
+      expect(
+        request.statusAt(now.add(const Duration(minutes: 4))),
+        VisitStatus.requested,
+      );
+
+      final accepted = VisitRequest(
+        id: 'accepted',
+        customerName: 'Sara',
+        workerName: 'Ali',
+        address: '23 Example Street',
+        preferredAt: now.add(const Duration(days: 1)),
+        note: '',
+        status: VisitStatus.accepted,
+        createdAt: now.subtract(const Duration(hours: 1)),
+      );
+      expect(accepted.isResponseExpiredAt(now), isFalse);
+
+      final legacyRequest = VisitRequest(
+        id: 'legacy',
+        customerName: 'Sara',
+        workerName: 'Ali',
+        address: '23 Example Street',
+        preferredAt: now.add(const Duration(days: 1)),
+        note: '',
+        status: VisitStatus.requested,
+      );
+      expect(
+        legacyRequest.isResponseExpiredAt(now.add(const Duration(days: 1))),
+        isFalse,
+      );
+    },
+  );
+
   test('only the worker can confirm, decline or complete a visit', () {
     expect(VisitStatus.requested.nextStatuses(asWorker: true), [
       VisitStatus.accepted,
@@ -79,6 +137,7 @@ void main() {
       VisitStatus.declined,
       VisitStatus.cancelled,
       VisitStatus.completed,
+      VisitStatus.expired,
     ]) {
       expect(status.nextStatuses(asWorker: true), isEmpty);
       expect(status.nextStatuses(asWorker: false), isEmpty);

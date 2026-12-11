@@ -38,4 +38,9 @@ String visitErrorMessage(BuildContext context, VisitException error) =>
         'The requested time has passed.',
         'درخواست میں دیا گیا وقت گزر چکا ہے۔',
       ),
+      VisitFailure.responseWindowExpired => bilingual(
+        context,
+        'This request expired after five minutes without a response.',
+        'جواب نہ ملنے پر یہ درخواست پانچ منٹ بعد ختم ہو گئی۔',
+      ),
     };

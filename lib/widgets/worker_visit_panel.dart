@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
 import '../data/mock_data.dart';
+import '../data/visit_request.dart';
 import '../screens/mazdoor_flow.dart' show AppRoutes, bilingual;
 
 class WorkerVisitPanel extends StatefulWidget {
@@ -18,18 +21,69 @@ class _WorkerVisitPanelState extends State<WorkerVisitPanel> {
       ? null
       : FirebaseFirestore.instance.collection('users').doc(_uid);
   late final _profile = _user?.snapshots();
-  late final _pendingVisits = _uid == null
-      ? null
-      : FirebaseFirestore.instance
-          .collection('visit_requests')
-          .where('workerId', isEqualTo: _uid)
-          .snapshots()
-          .map(
-            (snap) => snap.docs
-                .where((d) => (d.data()['status']?.toString() ?? '') == 'requested')
-                .length,
-          );
+  late final Stream<int>? _pendingVisits =
+      _uid == null ? null : _watchPendingVisitCount(_uid!);
   bool _saving = false;
+
+  Stream<int> _watchPendingVisitCount(String workerId) {
+    final controller = StreamController<int>();
+    QuerySnapshot<Map<String, dynamic>>? latestSnapshot;
+    Timer? expiryTimer;
+    late final StreamSubscription<QuerySnapshot<Map<String, dynamic>>>
+        subscription;
+
+    void emitCount() {
+      final snapshot = latestSnapshot;
+      if (snapshot == null || controller.isClosed) return;
+
+      final now = DateTime.now();
+      DateTime? nextDeadline;
+      var count = 0;
+      for (final document in snapshot.docs) {
+        final data = document.data();
+        if (data['status']?.toString() != 'requested') continue;
+
+        final createdAt = data['createdAt'];
+        if (createdAt is! Timestamp) {
+          count++;
+          continue;
+        }
+        final deadline = createdAt
+            .toDate()
+            .add(VisitRequest.workerResponseWindow);
+        if (!deadline.isAfter(now)) continue;
+        count++;
+        if (nextDeadline == null || deadline.isBefore(nextDeadline)) {
+          nextDeadline = deadline;
+        }
+      }
+
+      controller.add(count);
+      expiryTimer?.cancel();
+      if (nextDeadline != null) {
+        final delay = nextDeadline.difference(DateTime.now());
+        expiryTimer = Timer(delay.isNegative ? Duration.zero : delay, emitCount);
+      }
+    }
+
+    subscription = FirebaseFirestore.instance
+        .collection('visit_requests')
+        .where('workerId', isEqualTo: workerId)
+        .snapshots()
+        .listen(
+          (snapshot) {
+            latestSnapshot = snapshot;
+            emitCount();
+          },
+          onError: (Object error, StackTrace stackTrace) =>
+              controller.addError(error, stackTrace),
+        );
+    controller.onCancel = () async {
+      expiryTimer?.cancel();
+      await subscription.cancel();
+    };
+    return controller.stream;
+  }
 
   Future<void> _setAvailable(bool acceptsVisits) async {
     final user = _user;

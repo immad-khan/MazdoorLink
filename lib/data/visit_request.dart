@@ -5,7 +5,8 @@ enum VisitStatus {
   accepted,
   declined,
   cancelled,
-  completed;
+  completed,
+  expired;
 
   /// Keep these transitions in sync with the visit_requests Firestore rules.
   List<VisitStatus> nextStatuses({required bool asWorker}) => switch (this) {
@@ -63,6 +64,8 @@ class VisitDraft {
 }
 
 class VisitRequest {
+  static const Duration workerResponseWindow = Duration(minutes: 5);
+
   const VisitRequest({
     required this.id,
     required this.customerName,
@@ -84,6 +87,7 @@ class VisitRequest {
     this.paidAt,
     this.completedAt,
     this.safepayTracker,
+    this.createdAt,
   });
 
   final String id;
@@ -106,6 +110,18 @@ class VisitRequest {
   final DateTime? paidAt;
   final DateTime? completedAt;
   final String? safepayTracker;
+  final DateTime? createdAt;
+
+  DateTime? get responseDeadline =>
+      createdAt?.add(VisitRequest.workerResponseWindow);
+
+  bool isResponseExpiredAt(DateTime now) =>
+      status == VisitStatus.requested &&
+      responseDeadline != null &&
+      !now.isBefore(responseDeadline!);
+
+  VisitStatus statusAt(DateTime now) =>
+      isResponseExpiredAt(now) ? VisitStatus.expired : status;
 
   bool get isPaid => paymentStatus.toLowerCase() == 'paid' || paidAt != null;
 }

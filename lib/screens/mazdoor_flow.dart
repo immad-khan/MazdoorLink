@@ -34,8 +34,11 @@ import '../services/translation_service.dart';
 import '../services/smtp_service.dart';
 import '../services/sms_service.dart';
 import '../services/voice_assistant_service.dart';
+import '../services/auth_voice_form_parser.dart';
+import '../services/auth_voice_form_registry.dart';
 import '../services/location_service.dart';
 import '../widgets/voice_language_selector.dart';
+import '../widgets/auth_voice_form_sheet.dart';
 import 'cancel_job_screen.dart';
 import 'customer_support_screen.dart';
 import 'worker_support_screen.dart';
@@ -1906,7 +1909,63 @@ class _AuthScreenState extends State<AuthScreen> {
   @override
   void initState() {
     super.initState();
+    AuthVoiceFormRegistry.register(
+      owner: this,
+      sheetBuilder: _buildAuthVoiceSheet,
+      canOpen: () =>
+          mounted && !_isForgotPassword && (!widget.isSignup || step == 0),
+    );
     _loadSavedCredentials();
+  }
+
+  Widget _buildAuthVoiceSheet(BuildContext _) {
+    final app = AppScope.of(context);
+    return AuthVoiceFormSheet(
+      isSignup: widget.isSignup,
+      isWorker: app.role == UserRole.worker,
+      initialLanguageCode: app.locale.languageCode,
+      onLanguageSelected: (languageCode) {
+        VoiceAssistantService().setPreferredSpeechLanguage(languageCode);
+        app.setLocale(Locale(languageCode));
+      },
+      onAnswerConfirmed: _applyAuthVoiceAnswer,
+    );
+  }
+
+  void _applyAuthVoiceAnswer(AuthVoiceFormField field, String value) {
+    if (!mounted) return;
+    setState(() {
+      switch (field) {
+        case AuthVoiceFormField.fullName:
+          _fullNameController.text = value;
+          _nameError = value.trim().isEmpty ? 'Full name is required' : null;
+          break;
+        case AuthVoiceFormField.email:
+          _emailController.text = value;
+          _emailError = _emailValidationMessage(value.trim());
+          break;
+        case AuthVoiceFormField.mobile:
+          _phone.text = value;
+          _phoneError = value.length == 10
+              ? null
+              : 'Enter a valid 10-digit mobile number';
+          break;
+        case AuthVoiceFormField.cnic:
+          _cnicController.text = value;
+          _cnicError = RegExp(r'^\d{13}$').hasMatch(value)
+              ? null
+              : 'Enter a valid 13-digit CNIC';
+          break;
+        case AuthVoiceFormField.loginId:
+          _emailController.text = value;
+          _emailError = _loginIdValidationMessage(value.trim());
+          break;
+        case AuthVoiceFormField.workerCategory:
+          _selectedCategory = value;
+          _categoryError = null;
+          break;
+      }
+    });
   }
 
   Future<void> _loadSavedCredentials() async {
@@ -2047,6 +2106,7 @@ class _AuthScreenState extends State<AuthScreen> {
 
   @override
   void dispose() {
+    AuthVoiceFormRegistry.unregister(this);
     _phone.dispose();
     _emailController.dispose();
     _password.dispose();

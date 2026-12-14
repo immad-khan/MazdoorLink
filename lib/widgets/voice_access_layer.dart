@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../app_state.dart';
+import '../services/auth_voice_form_registry.dart';
 import '../services/voice_assistant_service.dart';
 import '../services/voice_text_insertion.dart';
 import 'voice_language_selector.dart';
@@ -42,8 +43,9 @@ class VoiceRouteObserver extends NavigatorObserver {
 /// One microphone entry point is layered over the Navigator, so it is present
 /// on welcome, sign-in/sign-up, forms, dialogs, and the signed-in app.
 ///
-/// If a normal text input is focused it dictates into that field. Otherwise it
-/// opens the app command assistant.
+/// On sign-in/sign-up pages it starts a guided form conversation. Elsewhere,
+/// a focused text input receives dictation; without a focused field it opens the
+/// app command assistant.
 class VoiceAccessLayer extends StatefulWidget {
   const VoiceAccessLayer({
     super.key,
@@ -104,6 +106,18 @@ class _VoiceAccessLayerState extends State<VoiceAccessLayer> {
 
   Future<void> _openVoice() async {
     if (_isVoiceSheetOpen) return;
+
+    final routeName = widget.currentRouteName.value;
+    final isAuthFormRoute = routeName == '/login' || routeName == '/signup';
+    final authFormBuilder = isAuthFormRoute
+        ? AuthVoiceFormRegistry.activeSheetBuilder
+        : null;
+    if (authFormBuilder != null) {
+      _pendingDictationTarget = null;
+      FocusManager.instance.primaryFocus?.unfocus();
+      await _showSheet(builder: authFormBuilder);
+      return;
+    }
 
     final target = _pendingDictationTarget ?? _focusedEditableText();
     _pendingDictationTarget = null;
@@ -184,6 +198,9 @@ class _VoiceAccessLayerState extends State<VoiceAccessLayer> {
               final isAuthRoute = routeName == '/login' ||
                   routeName == '/signup' ||
                   routeName == '/admin/login';
+              final hasGuidedAuthForm =
+                  (routeName == '/login' || routeName == '/signup') &&
+                  AuthVoiceFormRegistry.activeSheetBuilder != null;
               final top = keyboardInset == 0 && isAuthRoute
                   ? MediaQuery.paddingOf(context).top + 4
                   : null;
@@ -194,11 +211,13 @@ class _VoiceAccessLayerState extends State<VoiceAccessLayer> {
                       : isEntryRoute
                           ? 18.0
                           : 108.0;
-              final tooltip = isFocusedPassword
-                  ? 'Voice input is disabled for passwords'
-                  : focusedField != null
-                      ? 'Speak to fill the focused field'
-                      : 'Speak a command in English or Urdu';
+              final tooltip = hasGuidedAuthForm
+                  ? 'Start guided sign-in or sign-up in English or Urdu'
+                  : isFocusedPassword
+                      ? 'Voice input is disabled for passwords'
+                      : focusedField != null
+                          ? 'Speak to fill the focused field'
+                          : 'Speak a command in English or Urdu';
 
               return Positioned(
                 right: 16,
@@ -232,15 +251,19 @@ class _VoiceAccessLayerState extends State<VoiceAccessLayer> {
                               clipBehavior: Clip.none,
                               children: [
                                 Icon(
-                                  isFocusedPassword
-                                      ? Icons.mic_off_rounded
-                                      : focusedField != null
-                                          ? Icons.keyboard_voice_rounded
-                                          : Icons.mic_rounded,
+                                  hasGuidedAuthForm
+                                      ? Icons.record_voice_over_rounded
+                                      : isFocusedPassword
+                                          ? Icons.mic_off_rounded
+                                          : focusedField != null
+                                              ? Icons.keyboard_voice_rounded
+                                              : Icons.mic_rounded,
                                   color: Colors.white,
                                   size: 28,
                                 ),
-                                if (focusedField != null && !isFocusedPassword)
+                                if (focusedField != null &&
+                                    !isFocusedPassword &&
+                                    !hasGuidedAuthForm)
                                   Positioned(
                                     right: -1,
                                     bottom: -1,

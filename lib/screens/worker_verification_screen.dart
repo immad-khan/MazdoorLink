@@ -7,6 +7,8 @@ import 'package:image_picker/image_picker.dart';
 import 'package:service_frontend/app_theme.dart';
 import '../app_state.dart';
 import '../services/cloudinary_service.dart';
+import '../data/worker_application_payment.dart';
+import '../widgets/worker_application_payment_panel.dart';
 import 'mazdoor_flow.dart';
 
 class WorkerVerificationScreen extends StatefulWidget {
@@ -32,6 +34,7 @@ class _WorkerVerificationScreenState extends State<WorkerVerificationScreen> {
   String _existingProfilePicUrl = '';
   String _existingIdFrontUrl = '';
   String _existingIdBackUrl = '';
+  String _existingPaymentProofUrl = '';
   List<String> _existingCertUrls = [];
 
   // New selected certificates
@@ -67,7 +70,14 @@ class _WorkerVerificationScreenState extends State<WorkerVerificationScreen> {
     }
 
     try {
-      final doc = await FirebaseFirestore.instance.collection('users').doc(user.uid).get();
+      final db = FirebaseFirestore.instance;
+      final doc = await db.collection('users').doc(user.uid).get();
+      final paymentDoc = await db
+          .collection(WorkerApplicationPaymentDetails.receiptCollection)
+          .doc(user.uid)
+          .get();
+      _existingPaymentProofUrl =
+          paymentDoc.data()?['proofUrl']?.toString() ?? '';
       final data = doc.data();
       if (data != null && mounted) {
         _cnicController.text =
@@ -140,6 +150,7 @@ class _WorkerVerificationScreenState extends State<WorkerVerificationScreen> {
       if (key == 'profilePic') _existingProfilePicUrl = '';
       if (key == 'idFront') _existingIdFrontUrl = '';
       if (key == 'idBack') _existingIdBackUrl = '';
+      if (key == 'paymentReceipt') _existingPaymentProofUrl = '';
     });
   }
 
@@ -191,6 +202,7 @@ class _WorkerVerificationScreenState extends State<WorkerVerificationScreen> {
     if (key == 'profilePic' && _existingProfilePicUrl.isNotEmpty) return true;
     if (key == 'idFront' && _existingIdFrontUrl.isNotEmpty) return true;
     if (key == 'idBack' && _existingIdBackUrl.isNotEmpty) return true;
+    if (key == 'paymentReceipt' && _existingPaymentProofUrl.isNotEmpty) return true;
     return false;
   }
 
@@ -232,6 +244,17 @@ class _WorkerVerificationScreenState extends State<WorkerVerificationScreen> {
       return;
     }
 
+    if (!_hasImage('paymentReceipt')) {
+      showToast(
+        bilingual(
+          context,
+          'Upload the PKR 500 worker application payment screenshot.',
+          'ورکر درخواست کی 500 روپے ادائیگی کا اسکرین شاٹ اپ لوڈ کریں۔',
+        ),
+      );
+      return;
+    }
+
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) {
       showToast(bilingual(context, 'User not logged in', 'صارف لاگ ان نہیں ہے'));
@@ -247,11 +270,28 @@ class _WorkerVerificationScreenState extends State<WorkerVerificationScreen> {
       final frontUrl = await _uploadImageFile('idFront', _existingIdFrontUrl);
       final backUrl = await _uploadImageFile('idBack', _existingIdBackUrl);
       final profilePicUrl = await _uploadImageFile('profilePic', _existingProfilePicUrl);
+      final paymentProofUrl = await _uploadImageFile(
+        'paymentReceipt',
+        _existingPaymentProofUrl,
+      );
 
       if (frontUrl == null || backUrl == null) {
         setState(() => _isSubmitting = false);
         if (mounted) {
           showToast(bilingual(context, 'Failed to upload CNIC documents. Please check connection and try again.', 'دستاویزات اپ لوڈ کرنے میں ناکامی۔ دوبارہ کوشش کریں۔'));
+        }
+        return;
+      }
+      if (paymentProofUrl == null || paymentProofUrl.isEmpty) {
+        setState(() => _isSubmitting = false);
+        if (mounted) {
+          showToast(
+            bilingual(
+              context,
+              'Could not upload the payment screenshot. Please try again.',
+              'ادائیگی کا اسکرین شاٹ اپ لوڈ نہیں ہو سکا۔ دوبارہ کوشش کریں۔',
+            ),
+          );
         }
         return;
       }
@@ -278,6 +318,9 @@ class _WorkerVerificationScreenState extends State<WorkerVerificationScreen> {
         'role': 'worker',
         'roles': FieldValue.arrayUnion(['worker']),
         'workerStatus': 'pending',
+        'workerApplicationFeePkr':
+            WorkerApplicationPaymentDetails.amountPkr,
+        'workerPaymentStatus': 'pending_review',
         'status': 'pending',
         'rejectReason': FieldValue.delete(),
         'cnicNumber': cnic,
@@ -299,7 +342,21 @@ class _WorkerVerificationScreenState extends State<WorkerVerificationScreen> {
         updates['profileImage'] = profilePicUrl;
       }
 
-      await FirebaseFirestore.instance.collection('users').doc(user.uid).update(updates);
+      final db = FirebaseFirestore.instance;
+      final userRef = db.collection('users').doc(user.uid);
+      final paymentRef = db
+          .collection(WorkerApplicationPaymentDetails.receiptCollection)
+          .doc(user.uid);
+      final batch = db.batch();
+      batch.update(userRef, updates);
+      batch.set(paymentRef, {
+        'workerId': user.uid,
+        'amountPkr': WorkerApplicationPaymentDetails.amountPkr,
+        'status': 'pending_review',
+        'proofUrl': paymentProofUrl,
+        'submittedAt': FieldValue.serverTimestamp(),
+      });
+      await batch.commit();
 
       if (mounted) {
         setState(() => _isSubmitting = false);
@@ -332,8 +389,8 @@ class _WorkerVerificationScreenState extends State<WorkerVerificationScreen> {
                   Text(
                     bilingual(
                       context,
-                      'Your certificates and CNIC documents have been forwarded to the admin for review. Once approved, you can switch to worker mode to accept jobs.',
-                      'آپ کے سرٹیفکیٹس اور شناختی دستاویزات ایڈمن کے جائزے کے لیے بھیج دیے گئے ہیں۔ منظوری کے بعد آپ ورکر موڈ استعمال کر سکیں گے۔',
+                      'Your payment screenshot, certificates and CNIC documents have been forwarded to the admin for review. Once approved, you can switch to worker mode to accept jobs.',
+                      'آپ کا ادائیگی کا اسکرین شاٹ، سرٹیفکیٹس اور شناختی دستاویزات ایڈمن کے جائزے کے لیے بھیج دیے گئے ہیں۔ منظوری کے بعد آپ ورکر موڈ استعمال کر سکیں گے۔',
                     ),
                     textAlign: TextAlign.center,
                     style: const TextStyle(fontSize: 13, color: Colors.black54, height: 1.45),
@@ -997,6 +1054,15 @@ class _WorkerVerificationScreenState extends State<WorkerVerificationScreen> {
                 ),
               ),
 
+              WorkerApplicationPaymentPanel(
+                isUrdu: isUrdu,
+                receiptBytes: _fileBytes['paymentReceipt'],
+                existingReceiptUrl: _existingPaymentProofUrl,
+                onPickReceipt: () => _pickImage('paymentReceipt'),
+                onRemoveReceipt: _hasImage('paymentReceipt')
+                    ? () => _removeImage('paymentReceipt')
+                    : null,
+              ),
               const SizedBox(height: 12),
 
               // Submit Button

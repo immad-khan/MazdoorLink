@@ -30,6 +30,30 @@ service cloud.firestore {
              (workerStatus == null ? profile.get('status', '') : workerStatus) == 'approved';
     }
 
+    function validWorkerPaymentReceipt(receipt, workerId) {
+      let proofUrl = receipt.get('proofUrl', '');
+      return receipt.keys().hasAll(['workerId', 'amountPkr', 'status', 'proofUrl', 'submittedAt']) &&
+             receipt.keys().hasOnly(['workerId', 'amountPkr', 'status', 'proofUrl', 'submittedAt']) &&
+             receipt.workerId == workerId && receipt.amountPkr == 500 &&
+             receipt.status == 'pending_review' &&
+             proofUrl is string && proofUrl.size() > 0 && proofUrl.size() <= 2048 &&
+             proofUrl.matches('https://res[.]cloudinary[.]com/b0vhqrfm/image/upload/.+') &&
+             receipt.submittedAt == request.time;
+    }
+
+    function validNewWorkerApplicationPayment(before, after) {
+      let receiptPath = /databases/$(database)/documents/worker_payment_submissions/$(request.auth.uid);
+      return !hasWorkerRole(after) || hasWorkerRole(before) ||
+             (after.get('workerApplicationFeePkr', 0) == 500 &&
+              after.get('workerPaymentStatus', '') == 'pending_review' &&
+              existsAfter(receiptPath) &&
+              getAfter(receiptPath).data.get('workerId', '') == request.auth.uid &&
+              getAfter(receiptPath).data.get('amountPkr', 0) == 500 &&
+              getAfter(receiptPath).data.get('status', '') == 'pending_review' &&
+              getAfter(receiptPath).data.get('proofUrl', '') is string &&
+              getAfter(receiptPath).data.get('submittedAt', null) == request.time);
+    }
+
     // Approval and account restrictions are admin decisions. A user can still
     // edit their profile or submit/re-submit a pending worker application.
     function mayWriteOwnProfile(before, after) {
@@ -39,7 +63,8 @@ service cloud.firestore {
              (!hasWorkerRole(after) || hasWorkerRole(before) || workerStatus == 'pending') &&
              (status == before.get('status', '') || (status == 'pending' && !isBlocked(before))) &&
              (workerStatus == before.get('workerStatus', '') || workerStatus == 'pending') &&
-             after.get('acceptsVisits', true) is bool;
+             after.get('acceptsVisits', true) is bool &&
+             validNewWorkerApplicationPayment(before, after);
     }
 
     // Users: directory is readable so users can log in via phone number lookup.
@@ -60,6 +85,15 @@ service cloud.firestore {
         allow create: if isSignedIn();
         allow update, delete: if isAdmin() || (isSignedIn() && resource.data.customerId == request.auth.uid);
       }
+    }
+
+    // Payment receipts contain financial information and are private to the applicant and admins.
+    match /worker_payment_submissions/{workerId} {
+      allow read: if isAdmin() || (isSignedIn() && request.auth.uid == workerId);
+      allow create, update: if isSignedIn() &&
+        request.auth.uid == workerId &&
+        validWorkerPaymentReceipt(request.resource.data, workerId);
+      allow delete: if false;
     }
 
     match /reviews/{reviewId} {

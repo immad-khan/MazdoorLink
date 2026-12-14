@@ -206,6 +206,14 @@ class VoiceAssistantService {
     await _tts.speak(text);
   }
 
+  /// Speaks a prompt and waits for playback to finish before returning.
+  /// Guided forms use this so recognition cannot capture the prompt itself.
+  Future<void> speakAndWait(String text, {String language = 'en-US'}) async {
+    await _tts.setLanguage(language);
+    await _tts.awaitSpeakCompletion(true);
+    await _tts.speak(text);
+  }
+
   Future<void> stopSpeaking() async {
     await _tts.stop();
   }

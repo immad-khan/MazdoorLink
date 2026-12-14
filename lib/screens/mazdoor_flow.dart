@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'package:image_picker/image_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -51,6 +52,8 @@ import 'worker_public_profile_screen.dart';
 export 'worker_public_profile_screen.dart';
 export 'customer_home_screen.dart';
 import '../widgets/worker_todays_income_card.dart';
+import '../widgets/worker_application_payment_panel.dart';
+import '../data/worker_application_payment.dart';
 
 void showToast(String message) {
   rootScaffoldMessengerKey.currentState?.showSnackBar(
@@ -1573,8 +1576,16 @@ class _AuthScreenState extends State<AuthScreen> {
         _idBackError = _idBackImage == null
             ? 'Back CNIC image is required'
             : null;
+        _workerPaymentError = _workerPaymentReceipt == null
+            ? bilingual(
+                context,
+                'Payment screenshot is required.',
+                'ادائیگی کا اسکرین شاٹ لازمی ہے۔',
+              )
+            : null;
       } else {
         _categoryError = null;
+        _workerPaymentError = null;
       }
     });
   }
@@ -1884,6 +1895,9 @@ class _AuthScreenState extends State<AuthScreen> {
   XFile? _idFrontImage;
   XFile? _idBackImage;
   XFile? _profilePicFile; // Optional for worker
+  XFile? _workerPaymentReceipt;
+  Uint8List? _workerPaymentReceiptBytes;
+  String? _workerPaymentError;
   final List<XFile> _certificateFiles = [];
   bool _isUploading = false;
   final ImagePicker _picker = ImagePicker();
@@ -1972,6 +1986,43 @@ class _AuthScreenState extends State<AuthScreen> {
         _imageSizeError = null;
       });
     }
+  }
+
+  Future<void> _pickWorkerPaymentReceipt() async {
+    final image = await _picker.pickImage(source: ImageSource.gallery);
+    if (image == null) return;
+
+    final bytes = await image.readAsBytes();
+    if (bytes.length > 5 * 1024 * 1024) {
+      if (!mounted) return;
+      setState(() {
+        _workerPaymentError = bilingual(
+          context,
+          'Payment screenshot must be 5 MB or smaller.',
+          'ادائیگی کا اسکرین شاٹ 5 ایم بی یا اس سے کم ہونا چاہیے۔',
+        );
+      });
+      return;
+    }
+
+    if (!mounted) return;
+    setState(() {
+      _workerPaymentReceipt = image;
+      _workerPaymentReceiptBytes = bytes;
+      _workerPaymentError = null;
+    });
+  }
+
+  void _removeWorkerPaymentReceipt() {
+    setState(() {
+      _workerPaymentReceipt = null;
+      _workerPaymentReceiptBytes = null;
+      _workerPaymentError = bilingual(
+        context,
+        'Payment screenshot is required.',
+        'ادائیگی کا اسکرین شاٹ لازمی ہے۔',
+      );
+    });
   }
 
   void _removeCertificate(int index) {
@@ -2150,7 +2201,8 @@ class _AuthScreenState extends State<AuthScreen> {
             (_categoryError != null ||
                 _profilePicError != null ||
                 _idFrontError != null ||
-                _idBackError != null)) {
+                _idBackError != null ||
+                _workerPaymentError != null)) {
           showToast('Please fill all worker required fields');
           return;
         }
@@ -2234,6 +2286,36 @@ class _AuthScreenState extends State<AuthScreen> {
                 certUrls.add(url);
               }
             }
+
+            final paymentReceipt = _workerPaymentReceipt;
+            if (paymentReceipt == null) {
+              setState(() => _isUploading = false);
+              if (mounted) {
+                showToast(
+                  bilingual(
+                    context,
+                    'Upload the worker application payment screenshot.',
+                    'ورکر درخواست کی ادائیگی کا اسکرین شاٹ اپ لوڈ کریں۔',
+                  ),
+                );
+              }
+              return;
+            }
+            final paymentProofUrl =
+                await _uploadToCloudinary(paymentReceipt);
+            if (paymentProofUrl == null || paymentProofUrl.isEmpty) {
+              setState(() => _isUploading = false);
+              if (mounted) {
+                showToast(
+                  bilingual(
+                    context,
+                    'Could not upload the payment screenshot. Please try again.',
+                    'ادائیگی کا اسکرین شاٹ اپ لوڈ نہیں ہو سکا۔ دوبارہ کوشش کریں۔',
+                  ),
+                );
+              }
+              return;
+            }
             setState(() => _isUploading = false);
 
             final userCredential = await FirebaseAuth.instance
@@ -2255,6 +2337,9 @@ class _AuthScreenState extends State<AuthScreen> {
               'role': 'worker',
               'roles': ['worker'],
               'workerStatus': 'pending',
+              'workerApplicationFeePkr':
+                  WorkerApplicationPaymentDetails.amountPkr,
+              'workerPaymentStatus': 'pending_review',
               'status': 'pending',
               'otpVerifiedVia': _selectedOtpMethod,
               'createdAt': FieldValue.serverTimestamp(),
@@ -2281,10 +2366,22 @@ class _AuthScreenState extends State<AuthScreen> {
               userData['policeCertUrl'] = certUrls.first;
             }
 
-            await FirebaseFirestore.instance
-                .collection('users')
-                .doc(userCredential.user!.uid)
-                .set(userData);
+            final uid = userCredential.user!.uid;
+            final db = FirebaseFirestore.instance;
+            final userRef = db.collection('users').doc(uid);
+            final paymentRef = db
+                .collection(WorkerApplicationPaymentDetails.receiptCollection)
+                .doc(uid);
+            final batch = db.batch();
+            batch.set(userRef, userData);
+            batch.set(paymentRef, {
+              'workerId': uid,
+              'amountPkr': WorkerApplicationPaymentDetails.amountPkr,
+              'status': 'pending_review',
+              'proofUrl': paymentProofUrl,
+              'submittedAt': FieldValue.serverTimestamp(),
+            });
+            await batch.commit();
 
             await FirebaseAuth.instance.signOut();
 
@@ -2325,7 +2422,7 @@ class _AuthScreenState extends State<AuthScreen> {
                         ),
                         const SizedBox(height: 12),
                         const Text(
-                          'Your profile is under admin review. You can log in once your account is approved.',
+                          'Your profile and payment screenshot are under admin review. You can log in once your account is approved.',
                           textAlign: TextAlign.center,
                           style: TextStyle(
                             fontSize: 14,
@@ -4220,6 +4317,15 @@ class _AuthScreenState extends State<AuthScreen> {
               ],
             ),
             const SizedBox(height: 20),
+            WorkerApplicationPaymentPanel(
+              isUrdu: AppScope.of(context).isUrdu,
+              receiptBytes: _workerPaymentReceiptBytes,
+              errorText: _workerPaymentError,
+              onPickReceipt: _pickWorkerPaymentReceipt,
+              onRemoveReceipt: _workerPaymentReceipt == null
+                  ? null
+                  : _removeWorkerPaymentReceipt,
+            ),
           ],
           const SizedBox(height: 4),
           const SizedBox(height: 20),

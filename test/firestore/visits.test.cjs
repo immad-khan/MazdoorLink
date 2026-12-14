@@ -20,6 +20,7 @@ const {
   setLogLevel,
   updateDoc,
   where,
+  writeBatch,
 } = require('firebase/firestore');
 
 setLogLevel('silent');
@@ -84,6 +85,14 @@ const payload = (overrides = {}) => ({
 });
 const change = (uid, status, overrides = {}, id = 'first') =>
   updateDoc(visitRef(uid, id), { status, updatedAt: serverTimestamp(), ...overrides });
+const paymentReceipt = (workerId, overrides = {}) => ({
+  workerId,
+  amountPkr: 500,
+  status: 'pending_review',
+  proofUrl: 'https://res.cloudinary.com/b0vhqrfm/image/upload/v123/worker-payment.png',
+  submittedAt: serverTimestamp(),
+  ...overrides,
+});
 
 async function myVisits(uid, field) {
   return getDocs(query(collection(db(uid), 'visit_requests'), where(field, '==', uid), orderBy('createdAt', 'desc')));
@@ -189,14 +198,82 @@ test('workers cannot accept or decline an unanswered request after five minutes'
   await assertSucceeds(change('worker', 'accepted', {}, 'fresh'));
 });
 
-test('users may apply for worker approval, but cannot grant themselves approval or admin role', async () => {
-  const ref = doc(db('customer'), 'users', 'customer');
-  await assertFails(updateDoc(ref, { role: 'admin' }));
-  await assertFails(updateDoc(ref, { role: 'worker', status: 'approved' }));
-  await assertFails(setDoc(doc(db('new-account'), 'users', 'new-account'), { role: 'worker', workerStatus: 'approved' }));
-  await assertSucceeds(updateDoc(ref, { role: 'worker', roles: ['customer', 'worker'], status: 'pending', workerStatus: 'pending' }));
-  await assertSucceeds(updateDoc(doc(db('admin'), 'users', 'customer'), { status: 'approved', workerStatus: 'approved' }));
-  await assertSucceeds(updateDoc(ref, { name: 'Updated name' }));
+test('worker applications require a PKR 500 receipt in the same batch', async () => {
+  const customerDb = db('customer');
+  const customerRef = doc(customerDb, 'users', 'customer');
+  const customerReceiptRef = doc(customerDb, 'worker_payment_submissions', 'customer');
+
+  await assertFails(updateDoc(customerRef, { role: 'admin' }));
+  await assertFails(updateDoc(customerRef, { role: 'worker', status: 'approved' }));
+  await assertFails(updateDoc(customerRef, {
+    role: 'worker',
+    roles: ['customer', 'worker'],
+    status: 'pending',
+    workerStatus: 'pending',
+    workerApplicationFeePkr: 500,
+    workerPaymentStatus: 'pending_review',
+  }));
+
+  const invalidFeeBatch = writeBatch(customerDb);
+  invalidFeeBatch.update(customerRef, {
+    role: 'worker',
+    roles: ['customer', 'worker'],
+    status: 'pending',
+    workerStatus: 'pending',
+    workerApplicationFeePkr: 500,
+    workerPaymentStatus: 'pending_review',
+  });
+  invalidFeeBatch.set(customerReceiptRef, paymentReceipt('customer', { amountPkr: 499 }));
+  await assertFails(invalidFeeBatch.commit());
+
+  const customerApplicationBatch = writeBatch(customerDb);
+  customerApplicationBatch.update(customerRef, {
+    role: 'worker',
+    roles: ['customer', 'worker'],
+    status: 'pending',
+    workerStatus: 'pending',
+    workerApplicationFeePkr: 500,
+    workerPaymentStatus: 'pending_review',
+  });
+  customerApplicationBatch.set(customerReceiptRef, paymentReceipt('customer'));
+  await assertSucceeds(customerApplicationBatch.commit());
+  await assertSucceeds(getDoc(customerReceiptRef));
+  await assertFails(getDoc(doc(db('stranger'), 'worker_payment_submissions', 'customer')));
+  await assertSucceeds(getDoc(doc(db('admin'), 'worker_payment_submissions', 'customer')));
+
+  const newAccountDb = db('new-account');
+  const newAccountRef = doc(newAccountDb, 'users', 'new-account');
+  const newAccountReceiptRef = doc(newAccountDb, 'worker_payment_submissions', 'new-account');
+  await assertFails(setDoc(newAccountRef, {
+    role: 'worker',
+    roles: ['worker'],
+    status: 'pending',
+    workerStatus: 'pending',
+    workerApplicationFeePkr: 500,
+    workerPaymentStatus: 'pending_review',
+  }));
+  await assertFails(setDoc(doc(newAccountDb, 'users', 'new-account'), {
+    role: 'worker',
+    workerStatus: 'approved',
+  }));
+  const signupBatch = writeBatch(newAccountDb);
+  signupBatch.set(newAccountRef, {
+    name: 'New worker',
+    role: 'worker',
+    roles: ['worker'],
+    status: 'pending',
+    workerStatus: 'pending',
+    workerApplicationFeePkr: 500,
+    workerPaymentStatus: 'pending_review',
+  });
+  signupBatch.set(newAccountReceiptRef, paymentReceipt('new-account'));
+  await assertSucceeds(signupBatch.commit());
+
+  await assertSucceeds(updateDoc(doc(db('admin'), 'users', 'customer'), {
+    status: 'approved',
+    workerStatus: 'approved',
+  }));
+  await assertSucceeds(updateDoc(customerRef, { name: 'Updated name' }));
   await assertFails(updateDoc(doc(db('suspended'), 'users', 'suspended'), { status: 'pending' }));
 });
 

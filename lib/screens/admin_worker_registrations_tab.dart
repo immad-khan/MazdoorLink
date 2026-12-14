@@ -7,6 +7,7 @@ import '../services/sms_service.dart';
 import '../services/workers_service.dart';
 import '../app_state.dart';
 import '../data/mock_data.dart' show canReceiveVisits;
+import '../data/worker_application_payment.dart';
 import 'mazdoor_flow.dart' show bilingual, showToast;
 
 typedef _WorkerRegistrationsTab = AdminWorkerRegistrationsTab;
@@ -317,6 +318,92 @@ class _AdminWorkerRegistrationsTabState extends State<AdminWorkerRegistrationsTa
                   if (categoryNameUr != null) _detailField('Category (Urdu)', categoryNameUr.toString(), Icons.translate),
 
                   const SizedBox(height: 16),
+
+                  StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+                    stream: FirebaseFirestore.instance
+                        .collection(WorkerApplicationPaymentDetails.receiptCollection)
+                        .doc(docId)
+                        .snapshots(),
+                    builder: (context, paymentSnapshot) {
+                      if (paymentSnapshot.hasError) {
+                        return const Text(
+                          'Could not load worker payment receipt.',
+                          style: TextStyle(color: Colors.red),
+                        );
+                      }
+                      if (!paymentSnapshot.hasData) {
+                        return const LinearProgressIndicator();
+                      }
+                      final payment = paymentSnapshot.data?.data();
+                      final proofUrl = payment?['proofUrl']?.toString() ?? '';
+                      final amount = (payment?['amountPkr'] as num?)?.toInt();
+                      final paymentStatus =
+                          payment?['status']?.toString() ?? 'not_submitted';
+                      final paymentStatusLabel =
+                          paymentStatus == 'pending_review' && status == 'pending'
+                          ? 'Submitted — verify before decision'
+                          : paymentStatus == 'pending_review'
+                              ? 'Submitted'
+                              : paymentStatus;
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 16),
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF0FDFA),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: const Color(0xFF99F6E4)),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Row(
+                              children: [
+                                Icon(
+                                  Icons.receipt_long_outlined,
+                                  color: Color(0xFF0D9488),
+                                  size: 20,
+                                ),
+                                SizedBox(width: 8),
+                                Text(
+                                  'Worker application payment',
+                                  style: TextStyle(fontWeight: FontWeight.bold),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              'Amount: ${amount == null ? 'Not recorded' : 'PKR $amount'}',
+                            ),
+                            Text('Receipt status: $paymentStatusLabel'),
+                            if (proofUrl.isNotEmpty) ...[
+                              const SizedBox(height: 10),
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(8),
+                                child: Image.network(
+                                  proofUrl,
+                                  width: double.infinity,
+                                  height: 240,
+                                  fit: BoxFit.contain,
+                                  errorBuilder: (_, __, ___) => Container(
+                                    height: 100,
+                                    alignment: Alignment.center,
+                                    color: Colors.white,
+                                    child: const Text('Could not load payment screenshot'),
+                                  ),
+                                ),
+                              ),
+                            ] else ...[
+                              const SizedBox(height: 8),
+                              const Text(
+                                'No payment screenshot was submitted.',
+                                style: TextStyle(color: Colors.red),
+                              ),
+                            ],
+                          ],
+                        ),
+                      );
+                    },
+                  ),
 
                   // ID Images
                   if (idFrontUrl != null || idBackUrl != null) ...[
@@ -803,6 +890,19 @@ class _AdminWorkerRegistrationsTabState extends State<AdminWorkerRegistrationsTa
                                                   children: [
                                                     Text(name, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF1E293B))),
                                                     Text(email, style: TextStyle(fontSize: 12, color: Colors.grey.shade500)),
+                                                    if (_getWorkerStatus(w) == 'pending') ...[
+                                                      const SizedBox(height: 4),
+                                                      Text(
+                                                        'PKR ${w['workerApplicationFeePkr'] ?? WorkerApplicationPaymentDetails.amountPkr} · ${w['workerPaymentStatus'] == 'pending_review' ? 'Receipt submitted' : 'Receipt missing'}',
+                                                        style: TextStyle(
+                                                          color: w['workerPaymentStatus'] == 'pending_review'
+                                                              ? const Color(0xFF0D9488)
+                                                              : const Color(0xFFDC2626),
+                                                          fontSize: 11,
+                                                          fontWeight: FontWeight.w600,
+                                                        ),
+                                                      ),
+                                                    ],
                                                   ],
                                                 ),
                                               ),

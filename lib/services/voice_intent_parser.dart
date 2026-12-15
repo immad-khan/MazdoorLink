@@ -133,21 +133,63 @@ class VoiceIntentParser {
       return {'intent': 'navigate_home'};
     }
 
+    // Role-specific authentication must win before the generic "login" rule.
+    // Speech recognition commonly drops the article or joins "log in" into
+    // "login", so accept both forms and the common Urdu/Roman Urdu variants.
     if (hasAny([
       'sign in as a worker',
+      'sign in as worker',
+      'sign into a worker account',
       'log in as a worker',
+      'log in as worker',
+      'login as a worker',
+      'login as worker',
+      'log me in as a worker',
+      'log me in as worker',
+      'sign me in as a worker',
       'worker login',
+      'worker sign in',
+      'worker account login',
       'ورکر لاگ ان',
       'ورکر کے طور پر لاگ ان',
+      'بطور ورکر لاگ ان',
+      'ورکر اکاؤنٹ میں لاگ ان',
+      'مزدور لاگ ان',
+      'worker ke taur par login',
+      'mazdoor ke taur par login',
+      'worker account mein login',
+      'mazdoor login',
+      'login as mazdoor',
+      'log in as mazdoor',
+      'i want to log in as a worker',
+      'i want to login as a worker',
+      'میں ورکر کے طور پر لاگ ان کرنا چاہتا ہوں',
+      'میں ورکر کے طور پر لاگ ان کرنا چاہتی ہوں',
+      'میں مزدور کے طور پر لاگ ان کرنا چاہتا ہوں',
+      'میں مزدور کے طور پر لاگ ان کرنا چاہتی ہوں',
     ])) {
       return {'intent': 'login_as_worker'};
     }
     if (hasAny([
       'sign in as a customer',
+      'sign in as customer',
+      'sign into a customer account',
       'log in as a customer',
+      'log in as customer',
+      'login as a customer',
+      'login as customer',
+      'log me in as a customer',
+      'log me in as customer',
+      'sign me in as a customer',
       'customer login',
+      'customer sign in',
+      'customer account login',
       'کسٹمر لاگ ان',
+      'کسٹمر کے طور پر لاگ ان',
+      'بطور کسٹمر لاگ ان',
       'گاہک لاگ ان',
+      'گاہک کے طور پر لاگ ان',
+      'customer ke taur par login',
     ])) {
       return {'intent': 'login_as_customer'};
     }
@@ -252,6 +294,37 @@ class VoiceIntentParser {
     }
     if (hasAny(['track', 'tracking', 'visit status', 'location', 'ٹریکنگ'])) {
       return {'intent': 'track_worker'};
+    }
+    if (hasAny([
+      'favorite workers',
+      'favourite workers',
+      'favorite worker',
+      'favourite worker',
+      'my favorites',
+      'my favourites',
+      'favorites',
+      'favourites',
+      'saved workers',
+      'my saved workers',
+      'workers i saved',
+      'saved worker list',
+      'پسندیدہ ورکرز',
+      'پسندیدہ ورکر',
+      'پسندیدہ کارکن',
+      'پسندیدہ مزدور',
+      'میرے پسندیدہ ورکر',
+      'میرے پسندیدہ کارکن',
+      'میری پسندیدہ ورکرز',
+      'پسندیدہ دکھائیں',
+      'محفوظ ورکرز',
+      'pasandeeda workers',
+      'pasandeeda worker',
+      'mere pasandeeda workers',
+      'favourite workers dikhao',
+      'favorite workers dikhao',
+      'saved workers dikhao',
+    ])) {
+      return {'intent': 'navigate_favorites'};
     }
 
     final category = _detectCategory(text);

@@ -5,6 +5,11 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
+<<<<<<< Updated upstream
+=======
+import 'package:http/http.dart' as http;
+import 'package:speech_to_text/speech_to_text.dart';
+>>>>>>> Stashed changes
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:http/http.dart' as http;
 import 'package:speech_to_text/speech_to_text.dart';
@@ -29,6 +34,7 @@ class VoiceAssistantService {
   factory VoiceAssistantService() => _instance;
   VoiceAssistantService._();
 
+<<<<<<< Updated upstream
   static const groqApiKeyEnvName = 'GROQ_API_KEY';
   static const groqModelEnvName = 'GROQ_MODEL';
   static const defaultGroqModel = 'openai/gpt-oss-120b';
@@ -128,6 +134,30 @@ class VoiceAssistantService {
     }
     final digitCount = RegExp(r'\d').allMatches(text).length;
     return digitCount >= 10;
+=======
+  static const String groqApiKeyEnvName = 'GROQ_API_KEY';
+  static const String groqModelEnvName = 'GROQ_MODEL';
+  static const String defaultGroqModel = 'openai/gpt-oss-120b';
+  static const String _groqEndpoint =
+      'https://api.groq.com/openai/v1/chat/completions';
+
+  static String get _groqApiKey {
+    final fromDotEnv =
+        dotenv.isInitialized ? (dotenv.maybeGet(groqApiKeyEnvName) ?? '') : '';
+    final trimmed = fromDotEnv.trim();
+    if (trimmed.isNotEmpty) return trimmed;
+    return const String.fromEnvironment(groqApiKeyEnvName, defaultValue: '').trim();
+  }
+
+  static String get _groqModel {
+    final fromDotEnv =
+        dotenv.isInitialized ? (dotenv.maybeGet(groqModelEnvName) ?? '') : '';
+    final trimmed = fromDotEnv.trim();
+    if (trimmed.isNotEmpty) return trimmed;
+    const fromDefine =
+        String.fromEnvironment(groqModelEnvName, defaultValue: defaultGroqModel);
+    return fromDefine.trim().isEmpty ? defaultGroqModel : fromDefine.trim();
+>>>>>>> Stashed changes
   }
 
   final SpeechToText _stt = SpeechToText();
@@ -359,6 +389,7 @@ class VoiceAssistantService {
     await _tts.stop();
   }
 
+<<<<<<< Updated upstream
   // ── Parse voice-navigation intents ─────────
   /// Uses Groq for flexible phrasing when configured, then validates the model
   /// output against this app's allow-list. The local parser remains the fallback
@@ -371,12 +402,19 @@ class VoiceAssistantService {
     String userText, {
     UserRole? role,
   }) async {
+=======
+  // ── Parse intents (Groq LLM + local fallback) ──
+  /// Parses natural language voice commands using Groq ([_groqModel]) when
+  /// [groqApiKeyEnvName] is configured, falling back to [VoiceIntentParser].
+  Future<Map<String, dynamic>> parseIntent(String userText, {UserRole? role}) async {
+>>>>>>> Stashed changes
     final roleName = switch (role) {
       UserRole.customer => 'customer',
       UserRole.worker => 'worker',
       UserRole.admin => 'admin',
       _ => 'unknown',
     };
+<<<<<<< Updated upstream
     final localIntent = VoiceIntentParser.parse(userText, role: roleName);
     final apiKey = _groqApiKey;
     final command = userText.trim();
@@ -387,11 +425,65 @@ class VoiceAssistantService {
       return localIntent;
     }
 
+=======
+
+    final localIntent = VoiceIntentParser.parse(userText, role: roleName);
+    final apiKey = _groqApiKey;
+    if (apiKey.isEmpty) {
+      return localIntent;
+    }
+
+    final roleContext = switch (role) {
+      UserRole.customer =>
+        'The user is a CUSTOMER looking for online plumbers or electricians within 10 km for a Rs. 500 inspection visit.',
+      UserRole.worker =>
+        'The user is a WORKER managing Rs. 500 inspection visit requests, earnings, and their profile.',
+      UserRole.admin => 'The user is an ADMIN managing the platform.',
+      _ => 'The user is on the welcome/auth screen (role not yet chosen).',
+    };
+
+    final systemPrompt =
+        '''You are an intent parser for MazdoorLink, a bilingual (English/Urdu) Pakistani home-services app connecting customers with online approved plumbers and electricians within 10 km for inspection visits (Rs. 500 fixed visit fee).
+$roleContext
+
+Parse the user's natural language into a single JSON object. Respond ONLY with valid JSON.
+
+Available intents:
+- {"intent": "navigate_home"} — Go to home screen / dashboard
+- {"intent": "navigate_login"} — Open sign-in screen
+- {"intent": "login_as_worker"} — Open worker sign-in
+- {"intent": "login_as_customer"} — Open customer sign-in
+- {"intent": "navigate_signup"} — Open sign-up screen
+- {"intent": "signup_as_worker"} — Register / sign up as a worker
+- {"intent": "signup_as_customer"} — Register / sign up as a customer
+- {"intent": "navigate_back"} — Go back to previous screen
+- {"intent": "navigate_settings"} — Go to settings
+- {"intent": "navigate_bookings"} — Go to visits / bookings
+- {"intent": "navigate_chat"} — Go to chat
+- {"intent": "navigate_earnings"} — Go to earnings (worker only)
+- {"intent": "navigate_profile"} — Go to profile management
+- {"intent": "navigate_support"} — Go to customer/worker support
+- {"intent": "find_workers", "category": "<plumber|electrician>"} — Show online workers in category within 10 km (omit category if unspecified)
+- {"intent": "check_price"} — Explain that every inspection visit costs Rs. 500
+- {"intent": "track_worker"} — Show the status of a visit
+- {"intent": "view_notifications"} — View notification preferences
+- {"intent": "view_privacy"} — View privacy settings
+- {"intent": "change_language", "language": "urdu|english"} — Switch language
+- {"intent": "logout"} — Log out
+- {"intent": "show_workers"} — Admin: Show worker registrations tab
+- {"intent": "show_complaints"} — Admin: Show complaints tab
+- {"intent": "show_jobs"} — Admin: Show jobs tab
+- {"intent": "show_stats"} — Admin: Show platform stats
+- {"intent": "show_help"} — Show example commands
+- {"intent": "unknown", "message": "<helpful response>"} — If no intent matches''';
+
+>>>>>>> Stashed changes
     try {
       final response = await http
           .post(
             Uri.parse(_groqEndpoint),
             headers: {
+<<<<<<< Updated upstream
               'Authorization': 'Bearer $apiKey',
               'Content-Type': 'application/json',
               'Accept': 'application/json',
@@ -522,6 +614,49 @@ active_role is admin. If the intent is ambiguous or unsupported, use unknown.
     } catch (_) {
       return null;
     }
+=======
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer $apiKey',
+            },
+            body: jsonEncode({
+              'model': _groqModel,
+              'messages': [
+                {'role': 'system', 'content': systemPrompt},
+                {'role': 'user', 'content': userText},
+              ],
+              'temperature': 0.1,
+              'max_tokens': 400,
+              'response_format': {'type': 'json_object'},
+            }),
+          )
+          .timeout(const Duration(seconds: 8));
+
+      if (response.statusCode == 200) {
+        final body = jsonDecode(response.body) as Map<String, dynamic>;
+        final rawContent =
+            (body['choices'] as List?)?.first?['message']?['content']?.toString() ?? '';
+        final cleaned = rawContent
+            .replaceAll(RegExp(r'^```(?:json)?\s*|\s*```$'), '')
+            .trim();
+        if (cleaned.isNotEmpty) {
+          final parsed = jsonDecode(cleaned);
+          if (parsed is Map<String, dynamic> && parsed['intent'] is String) {
+            if (parsed['intent'] == 'unknown' &&
+                localIntent['intent'] != 'unknown') {
+              return localIntent;
+            }
+            return parsed;
+          }
+        }
+      } else {
+        debugPrint('Groq API error: ${response.statusCode} — ${response.body}');
+      }
+    } catch (e) {
+      debugPrint('Groq API exception: $e');
+    }
+
+    return localIntent;
+>>>>>>> Stashed changes
   }
 
   // ── Action Engine ──────────────────────────

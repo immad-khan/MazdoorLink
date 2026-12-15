@@ -58,12 +58,51 @@ void main() {
         'navigate_login',
       );
       expect(
+        VoiceIntentParser.parse('login as worker', role: 'customer')['intent'],
+        'login_as_worker',
+      );
+      expect(
+        VoiceIntentParser.parse('I want to log in as a worker')['intent'],
+        'login_as_worker',
+      );
+      expect(
+        VoiceIntentParser.parse('I want to login as a worker')['intent'],
+        'login_as_worker',
+      );
+      expect(
+        VoiceIntentParser.parse('ورکر کے طور پر لاگ ان کریں')['intent'],
+        'login_as_worker',
+      );
+      expect(
+        VoiceIntentParser.parse('کسٹمر کے طور پر لاگ ان کریں')['intent'],
+        'login_as_customer',
+      );
+      expect(
         VoiceIntentParser.parse('I want to work')['intent'],
         'signup_as_worker',
       );
       expect(
         VoiceIntentParser.parse('Register as a customer')['intent'],
         'signup_as_customer',
+      );
+    });
+
+    test('opens saved or favourite workers', () {
+      expect(
+        VoiceIntentParser.parse('View favourite workers', role: 'customer')['intent'],
+        'navigate_favorites',
+      );
+      expect(
+        VoiceIntentParser.parse('Show my saved workers', role: 'customer')['intent'],
+        'navigate_favorites',
+      );
+      expect(
+        VoiceIntentParser.parse('Show favorites', role: 'customer')['intent'],
+        'navigate_favorites',
+      );
+      expect(
+        VoiceIntentParser.parse('میرے پسندیدہ ورکرز دکھائیں', role: 'customer')['intent'],
+        'navigate_favorites',
       );
     });
 

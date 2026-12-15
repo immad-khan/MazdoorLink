@@ -412,12 +412,16 @@ class _VoiceOverlaySheetState extends State<VoiceOverlaySheet>
 
   final _voiceService = VoiceAssistantService();
 
+  bool get _isUrdu => _speechLanguageCode == 'ur';
+  String _copy(String english, String urdu) => _isUrdu ? urdu : english;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     _speechLanguageCode ??= _voiceService.preferredSpeechLanguageCode(
       AppScope.of(context).locale.languageCode,
     );
+    _voiceService.setPreferredSpeechLanguage(_speechLanguageCode!);
   }
 
   @override
@@ -493,7 +497,7 @@ class _VoiceOverlaySheetState extends State<VoiceOverlaySheet>
       setState(() {
         _phase = 'error';
         _errorText = _speechLanguageCode == 'ur'
-            ? 'Could not start Urdu recognition. Check microphone permission and Urdu support in your device speech settings.'
+            ? 'اردو آواز کی شناخت شروع نہیں ہو سکی۔ مائیکروفون کی اجازت اور ڈیوائس میں اردو اسپیچ سپورٹ چیک کریں۔'
             : 'Microphone not available. Check permissions.';
       });
       _stopWaves();
@@ -513,6 +517,7 @@ class _VoiceOverlaySheetState extends State<VoiceOverlaySheet>
     if (!mounted) return;
 
     _voiceService.setPreferredSpeechLanguage(languageCode);
+    AppScope.of(context).setLocale(Locale(languageCode));
     setState(() {
       _speechLanguageCode = languageCode;
       _phase = 'idle';
@@ -535,7 +540,8 @@ class _VoiceOverlaySheetState extends State<VoiceOverlaySheet>
     setState(() => _phase = 'processing');
     _stopWaves();
 
-    final role = AppScope.of(context).role;
+    final app = AppScope.of(context);
+    final role = app.role;
     final intent = await _voiceService.parseIntent(text, role: role);
 
     if (!mounted) return;
@@ -546,15 +552,32 @@ class _VoiceOverlaySheetState extends State<VoiceOverlaySheet>
       role: role,
     );
 
+    final selectedLanguage = app.locale.languageCode;
+    _voiceService.setPreferredSpeechLanguage(selectedLanguage);
     final response = result['response'] as String? ?? 'Done.';
     final navigated = result['navigated'] as bool? ?? false;
 
     setState(() {
+      _speechLanguageCode = selectedLanguage;
       _phase = 'responded';
       _responseText = response;
     });
 
-    await _voiceService.speak(response);
+    try {
+      await _voiceService.speak(response);
+    } catch (_) {
+      // Keep the visible response if this device has no matching TTS voice.
+    }
+
+    if (result['goBack'] == true && mounted) {
+      final navigator = Navigator.of(context);
+      if (navigator.canPop()) {
+        navigator.pop();
+        await Future.delayed(const Duration(milliseconds: 350));
+        if (navigator.canPop()) navigator.pop();
+      }
+      return;
+    }
 
     if (navigated) {
       await Future.delayed(const Duration(milliseconds: 800));
@@ -588,15 +611,15 @@ class _VoiceOverlaySheetState extends State<VoiceOverlaySheet>
 
     String statusText;
     if (isListening) {
-      statusText = 'Listening for your command...';
+      statusText = _copy('Listening for your command…', 'آپ کی کمانڈ سن رہا ہوں…');
     } else if (isProcessing) {
-      statusText = 'Processing your command...';
+      statusText = _copy('Processing your command…', 'کمانڈ پر عمل کر رہا ہوں…');
     } else if (isResponded) {
-      statusText = 'Command Recognized!';
+      statusText = _copy('Command recognized.', 'کمانڈ سمجھ لی گئی۔');
     } else if (isError) {
       statusText = _errorText;
     } else {
-      statusText = 'Tap the mic to speak';
+      statusText = _copy('Tap the mic to speak', 'بولنے کے لیے مائیک دبائیں');
     }
 
     return Container(
@@ -622,7 +645,9 @@ class _VoiceOverlaySheetState extends State<VoiceOverlaySheet>
           ),
           const SizedBox(height: 24),
           Text(
-            isError ? 'Voice Error' : 'Voice Assistant',
+            isError
+                ? _copy('Voice error', 'آواز کی خرابی')
+                : _copy('Voice assistant', 'وائس اسسٹنٹ'),
             style: TextStyle(
               fontSize: 20,
               fontWeight: FontWeight.bold,
@@ -851,7 +876,7 @@ class _VoiceOverlaySheetState extends State<VoiceOverlaySheet>
             Align(
               alignment: Alignment.centerLeft,
               child: Text(
-                'Try saying:',
+                _copy('Try saying:', 'یہ کہہ کر دیکھیں:'),
                 style: TextStyle(
                   fontSize: 13,
                   fontWeight: FontWeight.w600,
@@ -866,10 +891,22 @@ class _VoiceOverlaySheetState extends State<VoiceOverlaySheet>
               runSpacing: 8,
               alignment: WrapAlignment.center,
               children: [
-                _buildPromptChip('"Hire a plumber"'),
-                _buildPromptChip('"Show bookings"'),
-                _buildPromptChip('"Open settings"'),
-                _buildPromptChip('"Post a job"'),
+                _buildPromptChip(_copy('"Find a plumber"', '"پلمبر تلاش کریں"')),
+                _buildPromptChip(_copy('"Show visits"', '"میری بکنگ دکھائیں"')),
+                _buildPromptChip(_copy('"Open settings"', '"سیٹنگز کھولیں"')),
+                _buildPromptChip(_copy('"Check visit fee"', '"معائنے کی فیس"')),
+                if (AppScope.of(context).role == UserRole.customer)
+                  _buildPromptChip(
+                    _copy('"Show favorite workers"', '"پسندیدہ ورکرز دکھائیں"'),
+                  ),
+                if (AppScope.of(context).role == null) ...[
+                  _buildPromptChip(
+                    _copy('"Sign in as worker"', '"ورکر کے طور پر لاگ ان"'),
+                  ),
+                  _buildPromptChip(
+                    _copy('"Sign up as worker"', '"ورکر بننا"'),
+                  ),
+                ],
               ],
             ),
           ],
@@ -880,7 +917,7 @@ class _VoiceOverlaySheetState extends State<VoiceOverlaySheet>
             TextButton.icon(
               onPressed: _startListening,
               icon: const Icon(Icons.replay, size: 18),
-              label: const Text('Ask again'),
+              label: Text(_copy('Ask again', 'دوبارہ پوچھیں')),
               style: TextButton.styleFrom(
                 foregroundColor: const Color(0xFF0D9488),
               ),

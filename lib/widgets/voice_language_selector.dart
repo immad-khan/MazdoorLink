@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-/// Lets users choose the recognizer language independently from the app UI.
+/// Selects the language used for speech recognition and assistant responses.
 class VoiceLanguageSelector extends StatelessWidget {
   const VoiceLanguageSelector({
     super.key,
@@ -21,7 +21,9 @@ class VoiceLanguageSelector extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         Text(
-          'Recognition language / زبان',
+          selected == 'ur'
+              ? 'آواز اور ایپ کی زبان'
+              : 'Voice and app language',
           textAlign: TextAlign.center,
           style: TextStyle(
             color: Colors.grey.shade700,

@@ -819,12 +819,21 @@ class _AdminVoiceSheetState extends State<AdminVoiceSheet>
 
   final _voiceService = VoiceAssistantService();
 
-  final List<String> _suggestions = [
-    'Show pending worker registrations',
-    'How many complaints today?',
-    'Show platform revenue',
-    'Show jobs',
-  ];
+  bool get _isUrdu => _speechLanguageCode == 'ur';
+  String _copy(String english, String urdu) => _isUrdu ? urdu : english;
+  List<String> get _suggestions => _isUrdu
+      ? const [
+          'زیر التوا ورکر رجسٹریشن دکھائیں',
+          'شکایات دکھائیں',
+          'پلیٹ فارم کی آمدنی دکھائیں',
+          'ملازمتیں دکھائیں',
+        ]
+      : const [
+          'Show pending worker registrations',
+          'How many complaints today?',
+          'Show platform revenue',
+          'Show jobs',
+        ];
 
   @override
   void didChangeDependencies() {
@@ -832,6 +841,7 @@ class _AdminVoiceSheetState extends State<AdminVoiceSheet>
     _speechLanguageCode ??= _voiceService.preferredSpeechLanguageCode(
       AppScope.of(context).locale.languageCode,
     );
+    _voiceService.setPreferredSpeechLanguage(_speechLanguageCode!);
   }
 
   @override
@@ -890,7 +900,7 @@ class _AdminVoiceSheetState extends State<AdminVoiceSheet>
       setState(() {
         _phase = 'error';
         _errorText = _speechLanguageCode == 'ur'
-            ? 'Could not start Urdu recognition. Check microphone permission and Urdu support in your device speech settings.'
+            ? 'اردو آواز کی شناخت شروع نہیں ہو سکی۔ مائیکروفون کی اجازت اور ڈیوائس میں اردو اسپیچ سپورٹ چیک کریں۔'
             : 'Microphone error. Check microphone permission.';
       });
     }
@@ -909,6 +919,7 @@ class _AdminVoiceSheetState extends State<AdminVoiceSheet>
     if (!mounted) return;
 
     _voiceService.setPreferredSpeechLanguage(languageCode);
+    AppScope.of(context).setLocale(Locale(languageCode));
     setState(() {
       _speechLanguageCode = languageCode;
       _phase = 'idle';
@@ -923,6 +934,7 @@ class _AdminVoiceSheetState extends State<AdminVoiceSheet>
   Future<void> _processCommand(String text) async {
     setState(() => _phase = 'processing');
 
+    final app = AppScope.of(context);
     final intent = await _voiceService.parseIntent(text, role: UserRole.admin);
 
     if (!mounted) return;
@@ -937,9 +949,12 @@ class _AdminVoiceSheetState extends State<AdminVoiceSheet>
     if (adminTab is int) {
       VoiceCommandRegistry.onAdminTabSelected?.call(adminTab);
     }
+    final selectedLanguage = app.locale.languageCode;
+    _voiceService.setPreferredSpeechLanguage(selectedLanguage);
     final response = result['response'] as String? ?? 'Done.';
 
     setState(() {
+      _speechLanguageCode = selectedLanguage;
       _phase = 'responded';
       _responseText = response;
     });
@@ -948,6 +963,16 @@ class _AdminVoiceSheetState extends State<AdminVoiceSheet>
       await _voiceService.speak(response);
     } catch (_) {
       // Voice output is optional; keep the text response visible.
+    }
+
+    if (result['goBack'] == true && mounted) {
+      final navigator = Navigator.of(context);
+      if (navigator.canPop()) {
+        navigator.pop();
+        await Future.delayed(const Duration(milliseconds: 350));
+        if (navigator.canPop()) navigator.pop();
+      }
+      return;
     }
 
     await Future.delayed(const Duration(milliseconds: 1000));
@@ -981,8 +1006,8 @@ class _AdminVoiceSheetState extends State<AdminVoiceSheet>
               borderRadius: BorderRadius.circular(2),
             ),
           ),
-          const Text(
-            'Admin Voice Assistant',
+          Text(
+            _copy('Admin voice assistant', 'ایڈمن وائس اسسٹنٹ'),
             style: TextStyle(
               fontWeight: FontWeight.bold,
               fontSize: 18,
@@ -992,14 +1017,14 @@ class _AdminVoiceSheetState extends State<AdminVoiceSheet>
           const SizedBox(height: 6),
           Text(
             isListening
-                ? 'Listening...'
+                ? _copy('Listening…', 'سن رہا ہوں…')
                 : isProcessing
-                    ? 'Understanding...'
+                    ? _copy('Understanding…', 'سمجھ رہا ہوں…')
                     : isResponded
                         ? _responseText
                         : isError
                             ? _errorText
-                            : 'Tap mic to speak',
+                            : _copy('Tap mic to speak', 'بولنے کے لیے مائیک دبائیں'),
             style: TextStyle(fontSize: 13, color: Colors.grey.shade500),
             textAlign: TextAlign.center,
           ),
@@ -1087,11 +1112,11 @@ class _AdminVoiceSheetState extends State<AdminVoiceSheet>
             ),
           ],
           const SizedBox(height: 28),
-          const Align(
+          Align(
             alignment: Alignment.centerLeft,
             child: Text(
-              'Try saying...',
-              style: TextStyle(
+              _copy('Try saying…', 'یہ کہہ کر دیکھیں…'),
+              style: const TextStyle(
                 fontWeight: FontWeight.w600,
                 fontSize: 13,
                 color: Color(0xFF64748B),

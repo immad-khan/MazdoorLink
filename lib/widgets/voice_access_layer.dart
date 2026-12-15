@@ -122,8 +122,11 @@ class _VoiceAccessLayerState extends State<VoiceAccessLayer> {
     final target = _pendingDictationTarget ?? _focusedEditableText();
     _pendingDictationTarget = null;
     if (_isPasswordField(target)) {
+      final isUrdu = AppScope.of(context).isUrdu;
       _showMessage(
-        'For your security, voice typing is disabled in password fields. Tap outside the field to use voice commands.',
+        isUrdu
+            ? 'سیکیورٹی کے لیے پاس ورڈ والے خانے میں آواز سے لکھنا بند ہے۔ وائس کمانڈز کے لیے خانے سے باہر ٹیپ کریں۔'
+            : 'For your security, voice typing is disabled in password fields. Tap outside the field to use voice commands.',
       );
       return;
     }
@@ -211,13 +214,22 @@ class _VoiceAccessLayerState extends State<VoiceAccessLayer> {
                       : isEntryRoute
                           ? 18.0
                           : 108.0;
-              final tooltip = hasGuidedAuthForm
-                  ? 'Start guided sign-in or sign-up in English or Urdu'
-                  : isFocusedPassword
-                      ? 'Voice input is disabled for passwords'
-                      : focusedField != null
-                          ? 'Speak to fill the focused field'
-                          : 'Speak a command in English or Urdu';
+              final isUrdu = AppScope.of(context).isUrdu;
+              final tooltip = isUrdu
+                  ? hasGuidedAuthForm
+                      ? 'انگریزی یا اردو میں سائن اِن یا رجسٹریشن شروع کریں'
+                      : isFocusedPassword
+                          ? 'پاس ورڈ کے لیے آواز سے لکھنا بند ہے'
+                          : focusedField != null
+                              ? 'منتخب خانے میں لکھوانے کے لیے بولیں'
+                              : 'ایپ کی کمانڈ بولیں'
+                  : hasGuidedAuthForm
+                      ? 'Start guided sign-in or sign-up in English or Urdu'
+                      : isFocusedPassword
+                          ? 'Voice input is disabled for passwords'
+                          : focusedField != null
+                              ? 'Speak to fill the focused field'
+                              : 'Speak a command in English or Urdu';
 
               return Positioned(
                 right: 16,
@@ -326,12 +338,16 @@ class _VoiceDictationSheetState extends State<VoiceDictationSheet> {
   bool _restartingForLanguage = false;
   late String _speechLanguageCode;
 
+  bool get _isUrdu => _speechLanguageCode == 'ur';
+  String _copy(String english, String urdu) => _isUrdu ? urdu : english;
+
   @override
   void initState() {
     super.initState();
     _speechLanguageCode = _voiceService.preferredSpeechLanguageCode(
       widget.languageCode,
     );
+    _voiceService.setPreferredSpeechLanguage(_speechLanguageCode);
     WidgetsBinding.instance.addPostFrameCallback((_) => _startListening());
   }
 
@@ -364,7 +380,7 @@ class _VoiceDictationSheetState extends State<VoiceDictationSheet> {
       setState(() {
         _listening = false;
         _error = _speechLanguageCode == 'ur'
-            ? 'Could not start Urdu recognition. Check microphone permission and Urdu support in your device speech settings.'
+            ? 'اردو آواز کی شناخت شروع نہیں ہو سکی۔ مائیکروفون کی اجازت اور ڈیوائس میں اردو اسپیچ سپورٹ چیک کریں۔'
             : 'Could not start speech recognition. Allow microphone access and try again.';
       });
     }
@@ -378,6 +394,7 @@ class _VoiceDictationSheetState extends State<VoiceDictationSheet> {
     if (!mounted) return;
 
     _voiceService.setPreferredSpeechLanguage(languageCode);
+    AppScope.of(context).setLocale(Locale(languageCode));
     setState(() {
       _speechLanguageCode = languageCode;
       _listening = false;
@@ -411,7 +428,10 @@ class _VoiceDictationSheetState extends State<VoiceDictationSheet> {
     if (!target.mounted) {
       setState(() {
         _listening = false;
-        _error = 'The text field is no longer available. Tap a field and try again.';
+        _error = _copy(
+          'The text field is no longer available. Tap a field and try again.',
+          'منتخب خانہ دستیاب نہیں۔ کسی خانے کو منتخب کریں اور دوبارہ کوشش کریں۔',
+        );
       });
       _finishing = false;
       return;
@@ -469,9 +489,9 @@ class _VoiceDictationSheetState extends State<VoiceDictationSheet> {
               ),
             ),
             const SizedBox(height: 18),
-            const Text(
-              'Speak to fill this field',
-              style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700),
+            Text(
+              _copy('Speak to fill this field', 'یہ خانہ پُر کرنے کے لیے بولیں'),
+              style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700),
             ),
             const SizedBox(height: 6),
             Text(
@@ -510,8 +530,8 @@ class _VoiceDictationSheetState extends State<VoiceDictationSheet> {
               _error.isNotEmpty
                   ? _error
                   : _listening
-                      ? 'Listening… tap to finish'
-                      : 'Tap the microphone to speak again',
+                      ? _copy('Listening… tap to finish', 'سن رہا ہوں… مکمل کرنے کے لیے مائیک دبائیں')
+                      : _copy('Tap the microphone to speak again', 'دوبارہ بولنے کے لیے مائیک دبائیں'),
               textAlign: TextAlign.center,
               style: TextStyle(
                 color: _error.isNotEmpty ? Colors.red.shade700 : Colors.grey.shade600,

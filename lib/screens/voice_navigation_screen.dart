@@ -22,12 +22,16 @@ class _VoiceNavigationScreenState extends State<VoiceNavigationScreen> {
   String? _speechLanguageCode;
   bool _restartingForLanguage = false;
 
+  bool get _isUrdu => _speechLanguageCode == 'ur';
+  String _copy(String english, String urdu) => _isUrdu ? urdu : english;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     _speechLanguageCode ??= _voiceService.preferredSpeechLanguageCode(
       AppScope.of(context).locale.languageCode,
     );
+    _voiceService.setPreferredSpeechLanguage(_speechLanguageCode!);
   }
 
   @override
@@ -88,7 +92,7 @@ class _VoiceNavigationScreenState extends State<VoiceNavigationScreen> {
       setState(() {
         _listening = false;
         _error = _speechLanguageCode == 'ur'
-            ? 'Could not start Urdu recognition. Check microphone permission and Urdu support in your device speech settings.'
+            ? 'اردو آواز کی شناخت شروع نہیں ہو سکی۔ مائیکروفون کی اجازت اور ڈیوائس میں اردو اسپیچ سپورٹ چیک کریں۔'
             : 'Microphone unavailable. Allow microphone access and try again.';
       });
     }
@@ -102,6 +106,7 @@ class _VoiceNavigationScreenState extends State<VoiceNavigationScreen> {
     if (!mounted) return;
 
     _voiceService.setPreferredSpeechLanguage(languageCode);
+    AppScope.of(context).setLocale(Locale(languageCode));
     setState(() {
       _speechLanguageCode = languageCode;
       _listening = false;
@@ -122,7 +127,8 @@ class _VoiceNavigationScreenState extends State<VoiceNavigationScreen> {
       _error = '';
     });
 
-    final role = AppScope.of(context).role;
+    final app = AppScope.of(context);
+    final role = app.role;
     final intent = await _voiceService.parseIntent(text, role: role);
     if (!mounted) return;
 
@@ -136,16 +142,25 @@ class _VoiceNavigationScreenState extends State<VoiceNavigationScreen> {
       VoiceCommandRegistry.onAdminTabSelected?.call(adminTab);
     }
 
+    final selectedLanguage = app.locale.languageCode;
+    _voiceService.setPreferredSpeechLanguage(selectedLanguage);
     final response = result['response'] as String? ?? 'Done.';
-    setState(() {
-      _processing = false;
-      _response = response;
-    });
+    if (mounted) {
+      setState(() {
+        _speechLanguageCode = selectedLanguage;
+        _processing = false;
+        _response = response;
+      });
+    }
 
     try {
       await _voiceService.speak(response);
     } catch (_) {
       // Speech output is optional; the response remains visible on screen.
+    }
+
+    if (result['goBack'] == true && mounted) {
+      await Navigator.of(context).maybePop();
     }
   }
 
@@ -155,7 +170,7 @@ class _VoiceNavigationScreenState extends State<VoiceNavigationScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Voice Navigation'),
+        title: Text(_copy('Voice navigation', 'آواز سے رہنمائی')),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back),
           onPressed: () => Navigator.of(context).maybePop(),
@@ -186,15 +201,13 @@ class _VoiceNavigationScreenState extends State<VoiceNavigationScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Text(
-                            'Voice Commands',
-                            style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+                          Text(
+                            _copy('Voice commands', 'آواز کی کمانڈز'),
+                            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            (_speechLanguageCode ?? 'en') == 'ur'
-                                ? 'اردو منتخب ہے'
-                                : 'English selected',
+                            _isUrdu ? 'اردو منتخب ہے' : 'English selected',
                             style: TextStyle(color: AppTheme.lightText),
                           ),
                         ],
@@ -254,17 +267,20 @@ class _VoiceNavigationScreenState extends State<VoiceNavigationScreen> {
                     const SizedBox(height: 18),
                     Text(
                       _processing
-                          ? 'Understanding command…'
+                          ? _copy('Understanding command…', 'کمانڈ سمجھ رہا ہوں…')
                           : _listening
-                              ? 'Listening… tap to finish'
-                              : 'Tap to speak',
+                              ? _copy('Listening… tap to finish', 'سن رہا ہوں… مکمل کرنے کے لیے مائیک دبائیں')
+                              : _copy('Tap to speak', 'بولنے کے لیے مائیک دبائیں'),
                       style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
                     ),
                     const SizedBox(height: 6),
                     Text(
                       _error.isNotEmpty
                           ? _error
-                          : 'Commands navigate the app; dictated text goes into the focused field.',
+                          : _copy(
+                              'Commands navigate the app; dictated text goes into the focused field.',
+                              'کمانڈز ایپ میں راستہ کھولتی ہیں؛ بولے گئے الفاظ منتخب خانے میں درج ہوتے ہیں۔',
+                            ),
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         color: _error.isNotEmpty ? Colors.red.shade700 : Colors.grey.shade600,
@@ -278,7 +294,7 @@ class _VoiceNavigationScreenState extends State<VoiceNavigationScreen> {
                 const SizedBox(height: 18),
                 _ResultCard(
                   icon: Icons.graphic_eq,
-                  label: 'Heard',
+                  label: _copy('Heard', 'سنا گیا'),
                   text: _recognizedCommand,
                   color: const Color(0xFF0D9488),
                 ),
@@ -293,15 +309,31 @@ class _VoiceNavigationScreenState extends State<VoiceNavigationScreen> {
                 ),
               ],
               const SizedBox(height: 26),
-              const Text(
-                'Try saying',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+              Text(
+                _copy('Try saying', 'یہ کہہ کر دیکھیں'),
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
               ),
               const SizedBox(height: 10),
-              _example('Show visits', 'Open customer visits or worker visit requests'),
-              _example('Find a plumber', 'Browse online plumbers near you'),
-              _example('Show my earnings', 'Open the worker earnings page'),
-              _example('Open settings', 'Go to app settings'),
+              _example(
+                _copy('Show visits', 'میری بکنگ دکھائیں'),
+                _copy('Open customer visits or worker visit requests', 'کسٹمر کی بکنگ یا ورکر کی درخواستیں کھولیں'),
+              ),
+              _example(
+                _copy('Show favorite workers', 'پسندیدہ ورکرز دکھائیں'),
+                _copy('Open your saved workers', 'آپ کے محفوظ کیے ہوئے ورکرز کھولیں'),
+              ),
+              _example(
+                _copy('Find a plumber', 'پلمبر تلاش کریں'),
+                _copy('Browse online plumbers near you', 'اپنے قریب آن لائن پلمبرز دیکھیں'),
+              ),
+              _example(
+                _copy('Login as worker', 'ورکر کے طور پر لاگ ان'),
+                _copy('Open the worker sign-in form', 'ورکر سائن اِن فارم کھولیں'),
+              ),
+              _example(
+                _copy('Open settings', 'سیٹنگز کھولیں'),
+                _copy('Go to app settings', 'ایپ کی سیٹنگز پر جائیں'),
+              ),
               const SizedBox(height: 16),
               Container(
                 padding: const EdgeInsets.all(13),
@@ -309,9 +341,12 @@ class _VoiceNavigationScreenState extends State<VoiceNavigationScreen> {
                   color: const Color(0xFFF0F9FF),
                   borderRadius: BorderRadius.circular(12),
                 ),
-                child: const Text(
-                  'Voice recognition uses your device speech service. No custom AI model or training is required for these commands.',
-                  style: TextStyle(fontSize: 12, color: Color(0xFF1E40AF), height: 1.4),
+                child: Text(
+                  _copy(
+                    'Voice recognition uses your device speech service. Commands are handled locally by the app; no custom AI model is used.',
+                    'آواز کی شناخت آپ کے ڈیوائس کی اسپیچ سروس سے ہوتی ہے۔ کمانڈز ایپ میں مقامی طور پر سمجھی جاتی ہیں؛ کوئی کسٹم اے آئی ماڈل استعمال نہیں ہوتا۔',
+                  ),
+                  style: const TextStyle(fontSize: 12, color: Color(0xFF1E40AF), height: 1.4),
                 ),
               ),
             ],

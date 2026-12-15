@@ -914,6 +914,17 @@ class _VoiceOverlaySheetState extends State<VoiceOverlaySheet>
             textAlign: TextAlign.center,
             style: TextStyle(fontSize: 12, color: Colors.grey.shade500),
           ),
+          if (_voiceService.isGroqConfigured) ...[
+            const SizedBox(height: 6),
+            Text(
+              _copy(
+                'Groq is enabled; command text is sent for interpretation.',
+                'گروک فعال ہے؛ کمانڈ سمجھنے کے لیے اس کا متن بھیجا جاتا ہے۔',
+              ),
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 11, color: Colors.grey.shade500),
+            ),
+          ],
           const SizedBox(height: 16),
           VoiceLanguageSelector(
             selectedLanguageCode: _speechLanguageCode ?? 'en',

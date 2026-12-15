@@ -1028,6 +1028,17 @@ class _AdminVoiceSheetState extends State<AdminVoiceSheet>
             style: TextStyle(fontSize: 13, color: Colors.grey.shade500),
             textAlign: TextAlign.center,
           ),
+          if (_voiceService.isGroqConfigured) ...[
+            Text(
+              _copy(
+                'Groq is enabled; command text is sent for interpretation.',
+                'گروک فعال ہے؛ کمانڈ سمجھنے کے لیے اس کا متن بھیجا جاتا ہے۔',
+              ),
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 11, color: Colors.grey.shade500),
+            ),
+            const SizedBox(height: 8),
+          ],
           const SizedBox(height: 14),
           VoiceLanguageSelector(
             selectedLanguageCode: _speechLanguageCode ?? 'en',

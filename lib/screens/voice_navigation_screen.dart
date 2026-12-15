@@ -343,8 +343,8 @@ class _VoiceNavigationScreenState extends State<VoiceNavigationScreen> {
                 ),
                 child: Text(
                   _copy(
-                    'Voice recognition uses your device speech service. Commands are handled locally by the app; no custom AI model is used.',
-                    'آواز کی شناخت آپ کے ڈیوائس کی اسپیچ سروس سے ہوتی ہے۔ کمانڈز ایپ میں مقامی طور پر سمجھی جاتی ہیں؛ کوئی کسٹم اے آئی ماڈل استعمال نہیں ہوتا۔',
+                    'Speech recognition uses your device. If Groq is configured, command text is sent to Groq to select an app action; otherwise commands are interpreted locally.',
+                    'آواز کی شناخت آپ کے ڈیوائس پر ہوتی ہے۔ اگر گروک ترتیب دیا گیا ہو تو کمانڈ کا متن ایپ کا عمل منتخب کرنے کے لیے گروک کو بھیجا جاتا ہے؛ ورنہ اسے مقامی طور پر سمجھا جاتا ہے۔',
                   ),
                   style: const TextStyle(fontSize: 12, color: Color(0xFF1E40AF), height: 1.4),
                 ),

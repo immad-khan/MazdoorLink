@@ -18,13 +18,26 @@ firebase deploy --only firestore:rules,firestore:indexes --project YOUR_PROJECT_
 
 The rules stop old clients from creating repair jobs. Existing repair bookings remain accessible under **Repair Bookings** or **Repair booking history** and can still be completed. No data migration is required: past job records and old `skills` fields are left untouched. The app no longer reads or writes skill catalogs. Approved workers who haven't set visit availability are accepting requests by default.
 
+Deploy Cloud Functions separately — they send FCM chat notifications, expire unanswered visit requests on a schedule, and expose an email callable (`firebase/functions/index.js`):
+
+```sh
+firebase deploy --only functions --project YOUR_PROJECT_ID
+```
+
 ## Voice access
 
 A floating microphone is available throughout the app, including welcome, sign-in, and sign-up. Focus a text field and tap the mic to dictate at the cursor; with no text field focused, it listens for supported app commands such as **“open visits,” “find a plumber,” “show earnings,”** and **“open settings.”** Spoken email addresses and common spoken digits are normalized for email, phone, and CNIC inputs. Password fields deliberately do not accept voice dictation.
 
-Speech recognition uses the platform speech service through `speech_to_text`. The mic sheet lets users choose Urdu or English independently of the app's display language, and the choice carries across mic surfaces for the session. Urdu requests prefer Pakistani Urdu and never silently switch to English. Urdu availability still depends on the device/browser speech service and its installed language pack. Android requests microphone permission at runtime; web speech recognition generally needs a secure browser context and may need network access. The current command parser is local and rule-based: **no custom model or training is required**, and recognized text is not sent to an LLM. Voice currently navigates and dictates; payments, account changes, and other sensitive submissions still require the normal review/confirmation flow.
+Speech recognition uses the platform speech service through `speech_to_text`. The mic sheet lets users choose Urdu or English independently of the app's display language, and the choice carries across mic surfaces for the session. Urdu requests prefer Pakistani Urdu and never silently switch to English. Urdu availability still depends on the device/browser speech service and its installed language pack. Android requests microphone permission at runtime; web speech recognition generally needs a secure browser context and may need network access.
 
-If richer open-ended language understanding is needed later, use a server-side model proxy rather than shipping a private model API key in the Flutter app.
+Command interpretation is **hybrid** (`lib/services/voice_assistant_service.dart`):
+
+- **No key configured (default):** commands are parsed locally by the rule-based `VoiceIntentParser` (`lib/services/voice_intent_parser.dart`). Nothing is sent to a model, and no custom model or training is required. This is also how the tests run.
+- **Groq configured:** if `GROQ_API_KEY` is set (via `.env` or `--dart-define=GROQ_API_KEY=…`, model from `GROQ_MODEL`, default `openai/gpt-oss-120b`), the recognized command text is sent to Groq so flexible phrasing can be understood. The model's reply is only accepted if it names an allowlisted intent (admin intents additionally require the admin role); on timeout (8s), error, or an unrecognized intent, the app falls back to the local parser. The UI discloses when Groq is enabled ("command text is sent for interpretation"). As a safeguard, text that looks sensitive — passwords/secrets, CNIC, email, or phone terms, an `@`, or 10+ digits — is **never** sent to Groq and is handled locally only.
+
+Voice currently navigates and dictates; payments, account changes, and other sensitive submissions still require the normal review/confirmation flow.
+
+> ⚠️ The Flutter client loads `.env` as a bundled asset, so a key placed there is extractable from distributed builds. The direct-client Groq call is for local prototyping only — in production, route model requests through a server-side proxy instead of shipping a private API key in the app.
 
 ## Run and test locally
 

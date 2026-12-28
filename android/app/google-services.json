@@ -33,6 +33,43 @@
           ]
         }
       }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:182267491420:android:60c787ac8eb626f60fe299",
+        "android_client_info": {
+          "package_name": "pk.mazdoorlink.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "182267491420-sdmc6cqcbibard0asj5g5n5vomo5r1mt.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "pk.mazdoorlink.app",
+            "certificate_hash": "e50500463401efb235c9e248ec45246f217b75a1"
+          }
+        },
+        {
+          "client_id": "182267491420-j5lkcgsn0dij9t90sns3h8f6agrsifll.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyA2lYOMEOx0iboiziHumRKWfa9RWVpMS9E"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "182267491420-j5lkcgsn0dij9t90sns3h8f6agrsifll.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
     }
   ],
   "configuration_version": "1"

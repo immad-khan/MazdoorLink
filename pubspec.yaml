@@ -1,7 +1,7 @@
 name: service_frontend
 description: Flutter frontend scaffold for customer/worker service platform
 publish_to: 'none'
-version: 0.1.0
+version: 1.0.0+1
 environment:
   sdk: '>=3.8.0 <4.0.0'
 

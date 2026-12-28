@@ -34,7 +34,7 @@ class DefaultFirebaseOptions {
     projectId: 'mazdoorlink-30879',
     storageBucket: 'mazdoorlink-30879.firebasestorage.app',
     messagingSenderId: '182267491420',
-    appId: '1:182267491420:android:d0e21ef1d5aab6950fe299',
+    appId: '1:182267491420:android:60c787ac8eb626f60fe299',
   );
 
   static const FirebaseOptions ios = FirebaseOptions(

@@ -1069,6 +1069,7 @@ class _FavoriteWorkersScreenState extends State<FavoriteWorkersScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final isUrdu = AppScope.of(context).isUrdu;
     return MzScaffold(
       showBack: true,
       title: bilingual(context, 'Favorite Workers', 'پسندیدہ ورکرز'),

@@ -8,6 +8,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../app_state.dart';
 import '../services/cloudinary_service.dart';
+import '../services/image_upload_service.dart';
 import '../services/location_service.dart';
 import '../services/voice_assistant_service.dart';
 import '../services/sms_service.dart';
@@ -549,7 +550,6 @@ class _AuthScreenState extends State<AuthScreen> {
   XFile? _profilePicFile; // Optional for worker
   final List<XFile> _certificateFiles = [];
   bool _isUploading = false;
-  final ImagePicker _picker = ImagePicker();
   bool _rememberMe = false;
 
   @override
@@ -574,24 +574,21 @@ class _AuthScreenState extends State<AuthScreen> {
   }
 
   Future<void> _pickImage(bool isFront) async {
-    final XFile? image = await _picker.pickImage(source: ImageSource.gallery);
-    if (image != null) {
-      final bytes = await image.readAsBytes();
-      final sizeInKb = bytes.length / 1024;
-      if (sizeInKb > 100) {
-        setState(() {
-          _imageSizeError =
-              'Image size must be less than 100KB (current: ${sizeInKb.toStringAsFixed(0)}KB)';
-        });
-        return;
-      }
+    // Auto-compress + validate via the central pipeline. No manual
+    // shrinking by the user; CNIC shape/type are checked here.
+    final prepared = await ImageUploadService.instance.pickAndPrepare(
+      context: context,
+      purpose: isFront ? UploadPurpose.cnicFront : UploadPurpose.cnicBack,
+      onError: (msg) => setState(() => _imageSizeError = msg),
+    );
+    if (prepared != null) {
       setState(() {
         _imageSizeError = null;
         if (isFront) {
-          _idFrontImage = image;
+          _idFrontImage = prepared.file;
           _idFrontError = null;
         } else {
-          _idBackImage = image;
+          _idBackImage = prepared.file;
           _idBackError = null;
         }
       });
@@ -599,19 +596,14 @@ class _AuthScreenState extends State<AuthScreen> {
   }
 
   Future<void> _pickProfilePic() async {
-    final XFile? image = await _picker.pickImage(source: ImageSource.gallery);
-    if (image != null) {
-      final bytes = await image.readAsBytes();
-      final sizeInKb = bytes.length / 1024;
-      if (sizeInKb > 100) {
-        setState(
-          () => _imageSizeError =
-              'Profile picture must be less than 100KB (current: ${sizeInKb.toStringAsFixed(0)}KB)',
-        );
-        return;
-      }
+    final prepared = await ImageUploadService.instance.pickAndPrepare(
+      context: context,
+      purpose: UploadPurpose.profilePic,
+      onError: (msg) => setState(() => _imageSizeError = msg),
+    );
+    if (prepared != null) {
       setState(() {
-        _profilePicFile = image;
+        _profilePicFile = prepared.file;
         _profilePicError = null;
         _imageSizeError = null;
       });
@@ -619,19 +611,14 @@ class _AuthScreenState extends State<AuthScreen> {
   }
 
   Future<void> _pickCertificate() async {
-    final XFile? image = await _picker.pickImage(source: ImageSource.gallery);
-    if (image != null) {
-      final bytes = await image.readAsBytes();
-      final sizeInMb = bytes.length / (1024 * 1024);
-      if (sizeInMb > 5) {
-        setState(
-          () => _imageSizeError =
-              'Certificate image must be less than 5MB (current: ${sizeInMb.toStringAsFixed(1)}MB)',
-        );
-        return;
-      }
+    final prepared = await ImageUploadService.instance.pickAndPrepare(
+      context: context,
+      purpose: UploadPurpose.certificate,
+      onError: (msg) => setState(() => _imageSizeError = msg),
+    );
+    if (prepared != null) {
       setState(() {
-        _certificateFiles.add(image);
+        _certificateFiles.add(prepared.file);
         _imageSizeError = null;
       });
     }
@@ -653,8 +640,16 @@ class _AuthScreenState extends State<AuthScreen> {
     return buf.toString();
   }
 
-  Future<String?> _uploadToCloudinary(XFile imageFile) async {
-    return CloudinaryService.uploadImage(imageFile);
+  Future<String?> _uploadToCloudinary(
+    XFile imageFile, {
+    UploadPurpose purpose = UploadPurpose.cnicFront,
+  }) async {
+    return CloudinaryService.uploadImageWithOptions(
+      file: imageFile,
+      folder: purpose.folder,
+      transformation: 'w_${purpose.maxWidth},q_auto,f_jpg',
+      tags: purpose.isCnic ? 'cnic,pending-review' : 'pending-review',
+    );
   }
 
   @override
@@ -878,8 +873,14 @@ class _AuthScreenState extends State<AuthScreen> {
           final role = AppScope.of(context).role;
 
           if (role == UserRole.worker) {
-            frontUrl = await _uploadToCloudinary(_idFrontImage!);
-            backUrl = await _uploadToCloudinary(_idBackImage!);
+            frontUrl = await _uploadToCloudinary(
+              _idFrontImage!,
+              purpose: UploadPurpose.cnicFront,
+            );
+            backUrl = await _uploadToCloudinary(
+              _idBackImage!,
+              purpose: UploadPurpose.cnicBack,
+            );
             if (frontUrl == null || backUrl == null) {
               setState(() => _isUploading = false);
               if (mounted)
@@ -887,12 +888,18 @@ class _AuthScreenState extends State<AuthScreen> {
               return;
             }
             if (_profilePicFile != null) {
-              profilePicUrl = await _uploadToCloudinary(_profilePicFile!);
+              profilePicUrl = await _uploadToCloudinary(
+                _profilePicFile!,
+                purpose: UploadPurpose.profilePic,
+              );
             }
 
             final List<String> certUrls = [];
             for (final certFile in _certificateFiles) {
-              final url = await _uploadToCloudinary(certFile);
+              final url = await _uploadToCloudinary(
+                certFile,
+                purpose: UploadPurpose.certificate,
+              );
               if (url != null && url.isNotEmpty) {
                 certUrls.add(url);
               }
@@ -2506,7 +2513,7 @@ class _AuthScreenState extends State<AuthScreen> {
             ),
             const SizedBox(height: 6),
             Text(
-              'Upload your profile picture (max 100KB)',
+              'Upload your profile picture (auto-compressed for you)',
               style: TextStyle(fontSize: 11, color: Colors.grey.shade500),
             ),
             const SizedBox(height: 10),

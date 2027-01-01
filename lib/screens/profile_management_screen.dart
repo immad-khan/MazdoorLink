@@ -10,6 +10,7 @@ import 'package:service_frontend/app_theme.dart';
 
 import '../l10n/app_localizations.dart';
 import '../services/cloudinary_service.dart';
+import '../services/image_upload_service.dart';
 import '../services/sms_service.dart';
 import '../services/smtp_service.dart';
 
@@ -30,7 +31,6 @@ class _ProfileManagementScreenState extends State<ProfileManagementScreen>
 
   late AnimationController _fadeController;
 
-  final ImagePicker _picker = ImagePicker();
   final Map<String, XFile> _selectedFiles = {};
   final Map<String, Uint8List> _selectedFileBytes = {};
 
@@ -149,30 +149,45 @@ class _ProfileManagementScreenState extends State<ProfileManagementScreen>
     }
   }
 
-  Future<void> _pickFile(String key) async {
-    final XFile? image = await _picker.pickImage(source: ImageSource.gallery);
-    if (image == null) return;
-
-    final fileBytes = await image.readAsBytes();
-    final sizeInMb = fileBytes.length / (1024 * 1024);
-    if (sizeInMb > 5) {
-      _showSnack(
-        'Image size must be less than 5MB (current: ${sizeInMb.toStringAsFixed(1)}MB)',
-        isError: true,
-      );
-      return;
+  UploadPurpose _purposeForKey(String key) {
+    switch (key) {
+      case 'idFrontUrl':
+        return UploadPurpose.cnicFront;
+      case 'idBackUrl':
+        return UploadPurpose.cnicBack;
+      case 'profilePicUrl':
+        return UploadPurpose.profilePic;
+      default:
+        return UploadPurpose.certificate;
     }
+  }
+
+  Future<void> _pickFile(String key) async {
+    // Auto-compress + validate via the central pipeline. CNIC
+    // images get shape/type checks; no manual shrinking needed.
+    final prepared = await ImageUploadService.instance.pickAndPrepare(
+      context: context,
+      purpose: _purposeForKey(key),
+      onError: (msg) => _showSnack(msg, isError: true),
+    );
+    if (prepared == null) return;
 
     setState(() {
-      _selectedFiles[key] = image;
-      _selectedFileBytes[key] = fileBytes;
+      _selectedFiles[key] = prepared.file;
+      _selectedFileBytes[key] = prepared.bytes;
     });
   }
 
   Future<String?> _uploadSelected(String key, String existingUrl) async {
     final file = _selectedFiles[key];
     if (file == null) return existingUrl.isEmpty ? null : existingUrl;
-    return CloudinaryService.uploadImage(file);
+    final purpose = _purposeForKey(key);
+    return CloudinaryService.uploadImageWithOptions(
+      file: file,
+      folder: purpose.folder,
+      transformation: 'w_${purpose.maxWidth},q_auto,f_jpg',
+      tags: purpose.isCnic ? 'cnic,pending-review' : 'pending-review',
+    );
   }
 
   Future<void> _saveProfile() async {

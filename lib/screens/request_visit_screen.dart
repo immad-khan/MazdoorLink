@@ -8,6 +8,7 @@ import '../data/visit_request.dart';
 import '../services/visit_repository.dart';
 import '../services/location_service.dart';
 import '../services/cloudinary_service.dart';
+import '../services/image_upload_service.dart';
 import '../widgets/visit_labels.dart';
 import '../widgets/location_map_picker_sheet.dart';
 import 'mazdoor_flow.dart' show AppRoutes, MzScaffold, bilingual;
@@ -96,17 +97,27 @@ class _RequestVisitScreenState extends State<RequestVisitScreen> {
     }
 
     try {
-      final XFile? image = await _picker.pickImage(
+      final picked = await _picker.pickImage(
         source: source,
-        imageQuality: 80,
-        maxWidth: 1280,
+        imageQuality: UploadPurpose.visitPhoto.quality,
+        maxWidth: UploadPurpose.visitPhoto.maxWidth.toDouble(),
       );
+      if (picked == null) return;
 
+      final image = await ImageUploadService.instance.prepareFile(
+        picked,
+        purpose: UploadPurpose.visitPhoto,
+        onError: (msg) => _showError(msg),
+      );
       if (image == null) return;
 
       setState(() => _isUploadingImage = true);
 
-      final uploadedUrl = await CloudinaryService.uploadImage(image);
+      final uploadedUrl = await CloudinaryService.uploadImageWithOptions(
+        file: image.file,
+        folder: UploadPurpose.visitPhoto.folder,
+        transformation: 'w_${UploadPurpose.visitPhoto.maxWidth},q_auto,f_jpg',
+      );
 
       if (uploadedUrl != null && mounted) {
         setState(() {

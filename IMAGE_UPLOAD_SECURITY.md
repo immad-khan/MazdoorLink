@@ -2,98 +2,107 @@
 
 ## The two problems
 
-1. **Storage abuse**: `CloudinaryService` signs uploads inside the Flutter app using an embedded API secret. Anyone can decompile the APK, take the secret, and upload arbitrary files until the Cloudinary quota is exhausted. Even without the secret, the app itself accepts any gallery image for CNIC with no content check.
-2. **Manual shrinking**: a hard `100 KB` limit on CNIC/profile picks rejects normal phone photos. Users have to resize images by hand before signup, which hurts conversion.
+1. **Storage abuse**: the app originally signed Cloudinary uploads with an API secret embedded in the Flutter APK. Anyone could extract it and upload arbitrary files until the quota was exhausted. Every CNIC picker also only checked file size — no content check at all.
+2. **Manual shrinking**: a hard `100 KB` limit rejected almost every real phone photo, forcing users to resize images by hand before signup.
 
 ## Three solution options
 
-### Option 1 — Client-side checks only (quick patch)
-Keep direct client → Cloudinary uploads, add MIME/magic-byte checks, a CNIC aspect-ratio check, and `image_picker` auto-resize/compression.
+### Option 1 — Client-side checks only
+Keep direct client → Cloudinary uploads, add magic-byte checks, CNIC aspect-ratio check, and `image_picker` auto-resize/compression.
 
-- **Pros**: ~1 day, no backend work, solves the user-experience problem immediately.
-- **Cons**: *Does not* stop a determined attacker. A rooted device or modified APK can bypass any Dart check, and the API secret is still in the binary. A random photo of a landscape that happens to be 1.6:1 still passes.
-- **Verdict**: necessary, but not sufficient on its own.
+- **Pros**: ~1 day, no backend work, fixes the UX pain immediately.
+- **Cons**: does *not* stop a determined attacker; secret still in the APK; a random 1.6:1 photo passes.
+- **Verdict**: necessary first filter, not sufficient.
 
-### Option 2 — Client auto-compression + Cloudinary server-side controls (recommended baseline)
-Everything in Option 1 **plus**:
-- Signed uploads restricted to a `mazdoorlink/cnic` folder with a server-side `transformation` (`w_1600,q_auto,f_jpg`) so Cloudinary re-encodes and caps the stored size.
-- Upload `tags` (`cnic,pending-review`) and Cloudinary **Upload Presets / strict mode / folder quotas / rate limits** configured in the dashboard.
-- Hard 10 MB pre-upload ceiling and magic-byte guard inside `CloudinaryService`.
-- Existing admin human review (`admin_worker_registrations_tab.dart`) is the actual CNIC-content check.
+### Option 2 — Client auto-compression + Cloudinary server-side controls
+Option 1 + unsigned upload presets with dashboard-enforced folder/formats/size/transformation, plus quota alerts.
 
-- **Pros**: users never shrink images manually; storage per image is bounded; casual junk uploads are rejected before they cost storage; human review already exists.
-- **Cons**: the embedded API secret is still a real risk if the app is distributed publicly.
-- **Verdict**: best immediate course of action; ship this now.
+- **Pros**: users never shrink anything; every stored file is bounded; secret removed from the app.
+- **Cons**: still no *content* verification — any real image can be uploaded as "CNIC".
+- **Verdict**: implemented as the baseline.
 
-### Option 3 — Server-side signed/unsigned uploads via Cloud Functions + OCR (strongest)
-Remove `_apiSecret` from the Flutter app completely:
-- Add a Firebase Callable Function `requestUploadSignature` that checks `FirebaseAuth` + App Check + per-user rate limit in Firestore, then returns a short-lived signature (or use an **unsigned upload preset** with `allowed_formats: ["jpg", "png", "webp"]`, `max_image_width`, `quality`, `folder: "mazdoorlink/cnic"`).
-- Optionally add a Cloud Function triggered on `upload` (or Cloudinary webhook) that runs OCR (e.g. Google Vision / Tesseract) to check for CNIC-like text and a 13-digit number, and deletes uploads that fail.
-- Keep admin review as the final authority.
+### Option 3 — Server-side OCR + automatic deletion (implemented)
+Google Cloud Vision `DOCUMENT_TEXT_DETECTION` (English + Urdu) in a Firebase Function that:
+- verifies CNIC keywords on the card plus a 13-digit CNIC number,
+- cross-checks that number against the 13-digit number entered at signup,
+- writes an immutable audit record to `users/{uid}/cnicChecks/{side}`,
+- **deletes rejected images from Cloudinary immediately** so junk never consumes storage,
+- runs automatically from a Firestore trigger for *every* signup/edit path (bypass-proof), plus an authenticated callable for instant feedback in logged-in screens.
 
-- **Pros**: closes the decompiled-secret hole; real deduplication/quota/rate limits per user; OCR can auto-reject non-CNIC images.
-- **Cons**: needs backend deployment, OCR cost, and false-rejects on blurred/Urdu CNICs if OCR thresholds are too strict.
-- **Verdict**: do this right after Option 2 before public release. **True "only a real CNIC" detection requires OCR or a human** — pixel heuristics alone can only catch obviously wrong images.
+- **Pros**: genuinely checks the image contents, closes the secret leak, bounds storage.
+- **Cons**: requires enabling Cloud Vision + deploying functions; ~$1.50 / 1,000 images; OCR can false-reject blurry photos (user simply retakes).
+- **Verdict**: **this is what "truly check if the image is CNIC" requires**, together with admin review.
 
-## Recommended course (implemented in this branch)
+> **Honest limitation**: OCR verifies that the text/structure of a Pakistani CNIC is present and matches the typed CNIC number. It cannot detect a physically forged/photoshopped card with real-looking text. That is why `admin_worker_registrations_tab.dart` still shows both images and lets an admin approve or reject, now with the OCR result badge next to them.
 
-Option 2 now, structured so Option 3 can be dropped in by replacing one method (`CloudinaryService.uploadImageWithOptions`).
+## Implemented architecture
 
-### What changed
+```
+Phone: pick → auto-resize/compress → magic bytes + size + ratio check
+   ↓  unsigned upload preset (no API secret in app)
+Cloudinary: preset enforces folder, formats, max size, w_1600,q_auto,f_jpg
+   ↓  users/{uid} gets idFrontUrl / idBackUrl
+Firestore trigger (reviewSubmittedCnicImages) → Cloud Vision OCR (en + ur)
+   ├─ PASS → cnicChecks/{side}: ok=true → admin reviews visually
+   └─ FAIL → cnicChecks/{side}: ok=false + reason → DELETE from Cloudinary
+```
+
+### Files
 
 | File | Change |
 | --- | --- |
-| `lib/services/image_upload_service.dart` | **New** central pipeline: Camera/Gallery chooser, `image_picker` auto-resize + quality per `UploadPurpose`, magic-byte detection, dimension + CNIC aspect-ratio checks, size caps. |
-| `lib/services/cloudinary_service.dart` | Added `uploadImageWithOptions` with folder + server-side `transformation` + tags, 10 MB hard ceiling and magic-byte guard; documented secret risk. |
-| `lib/screens/auth_screen.dart`, `lib/screens/mazdoor_flow.dart` | Signup CNIC front/back, profile, certificate and payment receipt now go through the pipeline; removed 100 KB manual-shrink errors. |
-| `lib/screens/worker_verification_screen.dart`, `lib/screens/profile_management_screen.dart`, `lib/screens/document_upload_screen.dart` | Same pipeline + folder-specific uploads; CNIC checks now consistent across all screens. |
-| `lib/screens/request_visit_screen.dart` | Validation + visit folder + transformation added to existing compression. |
-| `test/image_upload_service_test.dart` | Unit tests for magic bytes, CNIC aspect ratio and validation rules. |
+| `firebase/functions/cnicOcr.js` | **New** Vision OCR + `evaluateCnicOcr` (English/Urdu signals, Urdu/Arabic digit normalization, 13-digit number cross-check), `verifyCnicImage` callable (auth + rate limit), `reviewSubmittedCnicImages` Firestore trigger, signed Cloudinary `destroy` for rejected assets. |
+| `firebase/functions/index.js`, `package.json`, `package-lock.json` | Registers the functions and adds `@google-cloud/vision`. |
+| `firebase/functions/cnicOcr.test.js` | **New** Node tests for the evaluator and Cloudinary URL/public-id parsing (10 tests pass). |
+| `lib/services/cloudinary_service.dart` | **Removed embedded API secret**; unsigned uploads with a preset per purpose folder; 10 MB ceiling + magic-byte guard. |
+| `lib/services/cnic_ocr_service.dart` | **New** Flutter client for the `verifyCnicImage` callable (uses existing `http` + Firebase ID token). |
+| `lib/screens/worker_verification_screen.dart`, `lib/screens/profile_management_screen.dart` | Call OCR before saving re-verification / profile changes; reject bad images immediately. |
+| `lib/screens/admin_worker_registrations_tab.dart` | Shows live OCR status badge and failure reasons beside the CNIC images. |
+| `firestore.rules` | `users/{uid}/cnicChecks` is server-write-only; clients cannot spoof `cnicOcrStatus`. |
+| `lib/services/image_upload_service.dart`, `test/image_upload_service_test.dart` | Client-side auto-compression + first-filter validation (from Option 2). |
 
-### Upload settings by purpose
+### Upload settings by purpose (no manual shrinking)
 
-| Purpose | Pick resize | Quality | Post-compress cap | Cloudinary folder |
-| --- | --- | --- | --- | --- |
-| CNIC front/back | 1600×1200 | 75 | 1 MB | `mazdoorlink/cnic` |
-| Profile pic | 800×800 | 80 | 512 KB | `mazdoorlink/profile` |
-| Certificate | 1600×1200 | 75 | 2 MB | `mazdoorlink/certificates` |
-| Payment receipt | 1600×1200 | 75 | 2 MB | `mazdoorlink/payments` |
-| Visit photo | 1280×1280 | 80 | 1 MB | `mazdoorlink/visits` |
+| Purpose | Pick resize | Quality | Post-compress cap | Cloudinary folder | Preset |
+| --- | --- | --- | --- | --- | --- |
+| CNIC front/back | 1600×1200 | 75 | 1 MB | `mazdoorlink/cnic` | `mazdoorlink_cnic` |
+| Profile pic | 800×800 | 80 | 512 KB | `mazdoorlink/profile` | `mazdoorlink_profile` |
+| Certificate | 1600×1200 | 75 | 2 MB | `mazdoorlink/certificates` | `mazdoorlink_certificates` |
+| Payment receipt | 1600×1200 | 75 | 2 MB | `mazdoorlink/payments` | `mazdoorlink_payments` |
+| Visit photo | 1280×1280 | 80 | 1 MB | `mazdoorlink/visits` | `mazdoorlink_visits` |
 
-The `100 KB` rule is **gone**. A typical phone photo of a CNIC is auto-resized/compressed to ~200–500 KB, then Cloudinary's `w_1600,q_auto,f_jpg` transformation stores an optimized JPG.
+The `100 KB` rule is gone. A typical phone photo of a CNIC compresses to ~200–500 KB, and the Cloudinary preset optimizes it further.
 
-### What the client checks actually catch
+## Deployment checklist (required before the app works)
 
-- Non-image files renamed `.jpg` (magic bytes: JPEG/PNG/WebP only).
-- Tiny or huge files.
-- Obviously non-CNIC shapes (square selfies, tall screenshots) via card aspect ratio ~1.2–2.2 with a minimum width of 800 px.
-
-They **cannot** prove the photo is a genuine CNIC — only OCR or the existing admin review can. Heuristics are a cheap first filter; admin approval is the authority.
-
-## Cloudinary dashboard setup (do this now)
-
-1. **Settings → Upload → Upload presets**: create a *strict* preset per folder (or one strict preset) with:
+1. **Rotate the leaked Cloudinary API secret** in Cloudinary → Settings → Access keys, and delete the old key.
+2. **Enable Cloud Vision API** in Google Cloud Console for project `mazdoorlink-30879` and set a billing budget/alert.
+3. **Set the Cloudinary secret for Functions**:
+   ```bash
+   firebase functions:secrets:set CLOUDINARY_API_SECRET
+   ```
+   (enter the new API secret; used only by Cloud Functions to delete rejected images).
+4. **Create unsigned upload presets** in Cloudinary → Settings → Upload → Upload presets, one per folder name in the table above (`mazdoorlink_cnic`, `mazdoorlink_profile`, `mazdoorlink_certificates`, `mazdoorlink_payments`, `mazdoorlink_visits`, `mazdoorlink_misc`), each with:
+   - **Unsigned** mode
+   - `Folder`: matching folder (`mazdoorlink/cnic`, etc.)
    - `Allowed formats`: `jpg, png, webp`
-   - `Max image width`: `1600`, `Max image height`: `1200`
-   - `Quality`: `auto` (or 75), `Format`: `jpg`
-   - `Folder`: `mazdoorlink/cnic`
    - `Max file size`: `2 MB`
-2. **Settings → Security**: enable **Strict transformations** if using unsigned presets; restrict API key / IP allowlist where possible.
-3. **Settings → Usage limits / Notifications**: set a monthly quota alert and a hard cap so a bypass can never produce an unbounded bill.
-4. **Delete `mazdoorlink/misc` legacy files** if needed; all new uploads go into purpose folders.
-
-## Next step before public launch (Option 3)
-
-1. Delete `_apiSecret` from `lib/services/cloudinary_service.dart` and rotate the leaked secret in Cloudinary.
-2. Add a Firebase Callable Function (or unsigned preset with strict restrictions) that authenticates the user, enforces per-user upload rate limits in Firestore, and issues signatures for a specific folder only.
-3. Add App Check on the Flutter client for the callable function.
-4. Optional: Cloudinary webhook / Function OCR pass (`cnicNumber` cross-check against the 13-digit number already entered in signup) with auto-delete on failure.
+   - **Incoming transformation**: `w_1600,h_1200,c_limit,q_auto,f_jpg` (for `mazdoorlink_profile`: `w_800,h_800,c_limit,q_auto,f_jpg`)
+   - Enable **Strict transformations** in Settings → Security, and set a **monthly usage limit / alert**.
+5. **Deploy**:
+   ```bash
+   cd firebase/functions && npm install
+   firebase deploy --only functions,firestore:rules
+   ```
+6. **Test**: sign up with a real CNIC front/back and with a random photo; check `users/{uid}/cnicChecks` in Firestore and Cloudinary Media Library (rejected photo should be deleted).
 
 ## Testing
 
-Flutter is not installed in this sandbox, so run on your machine:
-
 ```bash
+# Backend OCR logic (works in Node 20+)
+cd firebase/functions && npm install && node --test cnicOcr.test.js
+
+# Flutter client validation
 flutter pub get
 flutter test test/image_upload_service_test.dart
 flutter analyze

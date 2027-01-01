@@ -407,6 +407,7 @@ class _AdminWorkerRegistrationsTabState extends State<AdminWorkerRegistrationsTa
 
                   // ID Images
                   if (idFrontUrl != null || idBackUrl != null) ...[
+                    _ocrBadge(docId),
                     const Text('ID Card Images', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFF1E293B))),
                   if (allCerts.isNotEmpty) ...[
                     const Divider(height: 24),
@@ -538,6 +539,64 @@ class _AdminWorkerRegistrationsTabState extends State<AdminWorkerRegistrationsTa
               ),
             );
           },
+        );
+      },
+    );
+  }
+
+  /// Shows the authoritative server-side OCR result for both CNIC sides.
+  /// Written only by Cloud Functions in users/{uid}/cnicChecks.
+  Widget _ocrBadge(String uid) {
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: FirebaseFirestore.instance
+          .collection('users')
+          .doc(uid)
+          .collection('cnicChecks')
+          .snapshots(),
+      builder: (context, snap) {
+        final docs = snap.data?.docs ?? [];
+        if (docs.length < 2) {
+          return const Padding(
+            padding: EdgeInsets.only(bottom: 10),
+            child: Text(
+              'OCR check pending...',
+              style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+            ),
+          );
+        }
+        final allPassed = docs.length >= 2 && docs.every((d) => d.data()['ok'] == true);
+        final color = allPassed ? const Color(0xFF059669) : const Color(0xFFDC2626);
+        final reasons = docs
+            .where((d) => d.data()['ok'] != true)
+            .map((d) => d.data()['reason']?.toString() ?? '')
+            .where((r) => r.isNotEmpty)
+            .toList();
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: color.withOpacity(0.1),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: color.withOpacity(0.35)),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(allPassed ? Icons.verified_user : Icons.warning_amber_rounded,
+                    size: 18, color: color),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    allPassed
+                        ? 'CNIC OCR passed (both sides match the entered number). Still verify visually before approving.'
+                        : 'CNIC OCR failed: ${reasons.join(' ')}',
+                    style: TextStyle(fontSize: 12, color: color, fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ],
+            ),
+          ),
         );
       },
     );

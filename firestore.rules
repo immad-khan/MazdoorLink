@@ -72,13 +72,24 @@ service cloud.firestore {
     match /users/{uid} {
       allow read: if true;
       allow create: if isSignedIn() && request.auth.uid == uid &&
-        mayWriteOwnProfile({}, request.resource.data);
+        mayWriteOwnProfile({}, request.resource.data) &&
+        !request.resource.data.keys().hasAny(['cnicOcrStatus', 'cnicOcrCheckedAt']);
       allow update: if isSignedIn() && (
-        (request.auth.uid == uid && mayWriteOwnProfile(resource.data, request.resource.data)) ||
+        (request.auth.uid == uid &&
+          mayWriteOwnProfile(resource.data, request.resource.data) &&
+          !request.resource.data.diff(resource.data).affectedKeys()
+              .hasAny(['cnicOcrStatus', 'cnicOcrCheckedAt'])) ||
         isAdmin() ||
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['rating', 'reviews', 'ratingCount', 'ratingSum'])
       );
       allow delete: if false;
+
+      // OCR audit results written only by Cloud Functions. Trust this
+      // subcollection, never a client-supplied status field.
+      match /cnicChecks/{side} {
+        allow read: if isAdmin() || (isSignedIn() && request.auth.uid == uid);
+        allow write: if false;
+      }
 
       match /reviews/{reviewId} {
         allow read: if true;

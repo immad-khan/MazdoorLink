@@ -1,30 +1,36 @@
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:cross_file/cross_file.dart';
-import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 
-/// Cloudinary uploader.
+/// Cloudinary uploader using **unsigned upload presets** — there is no
+/// API key or secret in the Flutter app anymore.
 ///
-/// SECURITY NOTE: the API secret is currently embedded in the app,
-/// which means anyone who extracts it from the APK can upload
-/// anything to this account. The client-side checks in
-/// [ImageUploadService] stop casual abuse and bound storage, but
-/// the only real fix is to move signing into a Firebase Function
-/// (see docs/image-upload-security.md). Do that before launch.
+/// Every preset is configured in the Cloudinary dashboard with:
+///  - fixed `folder` (so a client cannot choose where files land)
+///  - `allowed_formats`: jpg, png, webp
+///  - `max_file_size`: 2 MB
+///  - incoming transformation: `w_1600,h_1200,c_limit,q_auto,f_jpg`
+///    (Cloudinary stores an optimized JPG regardless of what the phone sent)
 ///
-/// Storage protection layered here:
-///  - hard 10 MB pre-upload cap (never send huge files)
-///  - magic-byte check (reject non-images before upload)
-///  - per-purpose folder + server-side transformation
-///    (resize / auto-quality / JPG) so Cloudinary stores a small
-///    file even if the phone sends a big one.
+/// On top of that, CNIC images are checked with server-side OCR in
+/// `firebase/functions/cnicOcr.js`; rejected images are deleted from
+/// Cloudinary immediately. See IMAGE_UPLOAD_SECURITY.md for setup.
 class CloudinaryService {
   CloudinaryService._();
 
   static const String _cloudName = 'b0vhqrfm';
-  static const String _apiKey = '657242695212519';
-  static const String _apiSecret = 'G9iyrAgMdcns90ZdHuVX9iWrHNU';
+
+  /// Map folder → unsigned upload preset name. Create these presets in
+  /// Cloudinary → Settings → Upload → Upload presets (unsigned).
+  static const Map<String, String> _presets = {
+    'mazdoorlink/cnic': 'mazdoorlink_cnic',
+    'mazdoorlink/profile': 'mazdoorlink_profile',
+    'mazdoorlink/certificates': 'mazdoorlink_certificates',
+    'mazdoorlink/payments': 'mazdoorlink_payments',
+    'mazdoorlink/visits': 'mazdoorlink_visits',
+    'mazdoorlink/misc': 'mazdoorlink_misc',
+  };
 
   /// Absolute ceiling — anything bigger is rejected before upload.
   static const int maxUploadBytes = 10 * 1024 * 1024;
@@ -51,40 +57,25 @@ class CloudinaryService {
     if (fileBytes.length > maxUploadBytes) return null;
     if (!_looksLikeImage(fileBytes)) return null;
 
-    final timestamp = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-
-    // Cloudinary signature: alphabetical "key=value" pairs joined
-    // by "&", then the secret appended. Must include every signed
-    // param we send (except file / api_key / signature itself).
-    final params = <String, String>{
-      'folder': folder,
-      'resource_type': 'image',
-      'timestamp': timestamp.toString(),
-      if (tags != null) 'tags': tags,
-      if (transformation != null) 'transformation': transformation,
-    };
-    final keys = params.keys.toList()..sort();
-    final toSign =
-        keys.map((k) => '$k=${params[k]}').join('&') + _apiSecret;
-    final signature = sha1.convert(utf8.encode(toSign)).toString();
-
-    final uri = Uri.parse('https://api.cloudinary.com/v1_1/$_cloudName/image/upload');
+    final preset = _presets[folder] ?? 'mazdoorlink_misc';
+    final uri = Uri.parse(
+      'https://api.cloudinary.com/v1_1/$_cloudName/image/upload',
+    );
     final request = http.MultipartRequest('POST', uri);
-    request.fields['api_key'] = _apiKey;
-    request.fields['timestamp'] = timestamp.toString();
-    request.fields['signature'] = signature;
-    request.fields['folder'] = folder;
-    request.fields['resource_type'] = 'image';
+    // For unsigned presets, folder/format/quality/size limits come from
+    // the preset on the server — never trust client-supplied parameters.
+    request.fields['upload_preset'] = preset;
     if (tags != null) request.fields['tags'] = tags;
-    if (transformation != null) request.fields['transformation'] = transformation;
-    request.files.add(http.MultipartFile.fromBytes('file', fileBytes, filename: file.name));
+    request.files.add(
+      http.MultipartFile.fromBytes('file', fileBytes, filename: file.name),
+    );
 
     try {
       final response = await request.send();
       if (response.statusCode == 200) {
         final responseData = await response.stream.bytesToString();
-        final jsonMap = json.decode(responseData);
-        return jsonMap['secure_url'];
+        final jsonMap = json.decode(responseData) as Map<String, dynamic>;
+        return jsonMap['secure_url'] as String?;
       }
     } catch (_) {
       return null;

@@ -16,6 +16,11 @@ const nodemailer = require('nodemailer');
 
 initializeApp();
 
+// Server-side CNIC OCR verification (Google Cloud Vision).
+const { verifyCnicImage, reviewSubmittedCnicImages } = require('./cnicOcr');
+exports.verifyCnicImage = verifyCnicImage;
+exports.reviewSubmittedCnicImages = reviewSubmittedCnicImages;
+
 // ─── Gmail SMTP credentials ────────────────────────────────────────────────
 const GMAIL_USER = 'immadonline702@gmail.com';
 const GMAIL_PASS = 'cmow ikby ocny giez';

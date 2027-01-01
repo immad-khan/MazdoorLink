@@ -7,6 +7,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:service_frontend/app_theme.dart';
 import '../app_state.dart';
 import '../services/cloudinary_service.dart';
+import '../services/image_upload_service.dart';
 import '../data/worker_application_payment.dart';
 import '../widgets/worker_application_payment_panel.dart';
 import 'mazdoor_flow.dart';
@@ -20,7 +21,6 @@ class WorkerVerificationScreen extends StatefulWidget {
 
 class _WorkerVerificationScreenState extends State<WorkerVerificationScreen> {
   final _cnicController = TextEditingController();
-  final ImagePicker _picker = ImagePicker();
 
   String _selectedCategory = 'Plumber';
   String? _cnicError;
@@ -113,33 +113,38 @@ class _WorkerVerificationScreenState extends State<WorkerVerificationScreen> {
     if (mounted) setState(() => _isLoading = false);
   }
 
-  Future<void> _pickImage(String key) async {
-    final XFile? image = await _picker.pickImage(source: ImageSource.gallery);
-    if (image == null) return;
-
-    final bytes = await image.readAsBytes();
-    final sizeInMb = bytes.length / (1024 * 1024);
-    if (sizeInMb > 5) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              bilingual(
-                context,
-                'Image size must be less than 5MB (selected: ${sizeInMb.toStringAsFixed(1)}MB)',
-                'تصویر کا سائز 5 ایم بی سے کم ہونا چاہیے',
-              ),
-            ),
-            backgroundColor: Colors.redAccent,
-          ),
-        );
-      }
-      return;
+  UploadPurpose _purposeForKey(String key) {
+    switch (key) {
+      case 'idFront':
+        return UploadPurpose.cnicFront;
+      case 'idBack':
+        return UploadPurpose.cnicBack;
+      case 'profilePic':
+        return UploadPurpose.profilePic;
+      case 'paymentReceipt':
+        return UploadPurpose.paymentReceipt;
+      default:
+        return UploadPurpose.certificate;
     }
+  }
 
+  Future<void> _pickImage(String key) async {
+    // Auto-compress + validate via the central pipeline. CNIC
+    // images get shape/type checks; no manual shrinking needed.
+    final prepared = await ImageUploadService.instance.pickAndPrepare(
+      context: context,
+      purpose: _purposeForKey(key),
+      onError: (msg) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(msg), backgroundColor: Colors.redAccent),
+        );
+      },
+    );
+    if (prepared == null) return;
     setState(() {
-      _files[key] = image;
-      _fileBytes[key] = bytes;
+      _files[key] = prepared.file;
+      _fileBytes[key] = prepared.bytes;
     });
   }
 
@@ -155,32 +160,20 @@ class _WorkerVerificationScreenState extends State<WorkerVerificationScreen> {
   }
 
   Future<void> _pickNewCert() async {
-    final XFile? image = await _picker.pickImage(source: ImageSource.gallery);
-    if (image == null) return;
-
-    final bytes = await image.readAsBytes();
-    final sizeInMb = bytes.length / (1024 * 1024);
-    if (sizeInMb > 5) {
-      if (mounted) {
+    final prepared = await ImageUploadService.instance.pickAndPrepare(
+      context: context,
+      purpose: UploadPurpose.certificate,
+      onError: (msg) {
+        if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              bilingual(
-                context,
-                'Certificate size must be less than 5MB (selected: ${sizeInMb.toStringAsFixed(1)}MB)',
-                'سرٹیفکیٹ کا سائز 5 ایم بی سے کم ہونا چاہیے',
-              ),
-            ),
-            backgroundColor: Colors.redAccent,
-          ),
+          SnackBar(content: Text(msg), backgroundColor: Colors.redAccent),
         );
-      }
-      return;
-    }
-
+      },
+    );
+    if (prepared == null) return;
     setState(() {
-      _newCertFiles.add(image);
-      _newCertBytes.add(bytes);
+      _newCertFiles.add(prepared.file);
+      _newCertBytes.add(prepared.bytes);
     });
   }
 
@@ -209,7 +202,13 @@ class _WorkerVerificationScreenState extends State<WorkerVerificationScreen> {
   Future<String?> _uploadImageFile(String key, String existingUrl) async {
     final file = _files[key];
     if (file != null) {
-      return await CloudinaryService.uploadImage(file);
+      final purpose = _purposeForKey(key);
+      return await CloudinaryService.uploadImageWithOptions(
+        file: file,
+        folder: purpose.folder,
+        transformation: 'w_${purpose.maxWidth},q_auto,f_jpg',
+        tags: purpose.isCnic ? 'cnic,pending-review' : 'pending-review',
+      );
     }
     return existingUrl.isNotEmpty ? existingUrl : null;
   }
@@ -299,7 +298,12 @@ class _WorkerVerificationScreenState extends State<WorkerVerificationScreen> {
       // Upload new certificates (optional)
       final List<String> allCertUrls = List<String>.from(_existingCertUrls);
       for (final file in _newCertFiles) {
-        final uploaded = await CloudinaryService.uploadImage(file);
+        final uploaded = await CloudinaryService.uploadImageWithOptions(
+          file: file,
+          folder: UploadPurpose.certificate.folder,
+          transformation: 'w_${UploadPurpose.certificate.maxWidth},q_auto,f_jpg',
+          tags: 'pending-review',
+        );
         if (uploaded != null && uploaded.isNotEmpty) {
           allCertUrls.add(uploaded);
         }

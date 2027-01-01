@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:service_frontend/app_theme.dart';
+import '../services/image_upload_service.dart';
 
 class DocumentUploadScreen extends StatefulWidget {
   @override
@@ -34,23 +34,19 @@ class _DocumentUploadScreenState extends State<DocumentUploadScreen>
     super.dispose();
   }
 
-  final ImagePicker _picker = ImagePicker();
-
   Future<void> _pickAndUpload(bool isFront) async {
-    final XFile? image = await _picker.pickImage(source: ImageSource.gallery);
-    if (image == null) return;
-    final bytes = await image.readAsBytes();
-    final sizeInKb = bytes.length / 1024;
-    if (sizeInKb > 100) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Image size must be less than 100KB (current: ${sizeInKb.toStringAsFixed(0)}KB)'),
-          backgroundColor: Colors.redAccent,
-        ),
-      );
-      return;
-    }
+    // Auto-compress + validate CNIC shape/type; no manual shrinking.
+    final prepared = await ImageUploadService.instance.pickAndPrepare(
+      context: context,
+      purpose: isFront ? UploadPurpose.cnicFront : UploadPurpose.cnicBack,
+      onError: (msg) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(msg), backgroundColor: Colors.redAccent),
+        );
+      },
+    );
+    if (prepared == null) return;
     setState(() {
       if (isFront) {
         _cnicFrontUploaded = true;

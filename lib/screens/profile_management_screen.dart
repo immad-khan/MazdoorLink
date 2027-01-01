@@ -11,6 +11,7 @@ import 'package:service_frontend/app_theme.dart';
 import '../l10n/app_localizations.dart';
 import '../services/cloudinary_service.dart';
 import '../services/image_upload_service.dart';
+import '../services/cnic_ocr_service.dart';
 import '../services/sms_service.dart';
 import '../services/smtp_service.dart';
 
@@ -228,6 +229,24 @@ class _ProfileManagementScreenState extends State<ProfileManagementScreen>
             isError: true);
         setState(() => _isSaving = false);
         return;
+      }
+
+      // Server-side OCR check for newly selected CNIC images.
+      for (final entry in [
+        {'key': 'idFrontUrl', 'url': idFrontUrl, 'side': 'front'},
+        {'key': 'idBackUrl', 'url': idBackUrl, 'side': 'back'},
+      ]) {
+        if (!_selectedFiles.containsKey(entry['key'])) continue;
+        final ocr = await CnicOcrService.instance.verify(
+          imageUrl: entry['url'].toString(),
+          side: entry['side']!,
+          cnicNumber: cnic,
+        );
+        if (ocr != null && !ocr.ok) {
+          _showSnack(ocr.reason, isError: true);
+          setState(() => _isSaving = false);
+          return;
+        }
       }
 
       final updates = <String, dynamic>{

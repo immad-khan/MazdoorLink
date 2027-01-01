@@ -8,6 +8,7 @@ import 'package:service_frontend/app_theme.dart';
 import '../app_state.dart';
 import '../services/cloudinary_service.dart';
 import '../services/image_upload_service.dart';
+import '../services/cnic_ocr_service.dart';
 import '../data/worker_application_payment.dart';
 import '../widgets/worker_application_payment_panel.dart';
 import 'mazdoor_flow.dart';
@@ -281,6 +282,29 @@ class _WorkerVerificationScreenState extends State<WorkerVerificationScreen> {
         }
         return;
       }
+
+      // Server-side OCR: confirm both images really are CNICs and
+      // that the number matches. Rejected images are deleted from
+      // Cloudinary by the function so they never consume storage.
+      setState(() {
+        _submittingStatus = bilingual(context, 'Checking CNIC with OCR...', 'شناختی کارڈ کی تصدیق ہو رہی ہے...');
+      });
+      for (final check in [
+        {'url': frontUrl, 'side': 'front'},
+        {'url': backUrl, 'side': 'back'},
+      ]) {
+        final ocr = await CnicOcrService.instance.verify(
+          imageUrl: check['url']!,
+          side: check['side']!,
+          cnicNumber: cnic,
+        );
+        if (ocr != null && !ocr.ok) {
+          setState(() => _isSubmitting = false);
+          if (mounted) showToast(ocr.reason);
+          return;
+        }
+      }
+
       if (paymentProofUrl == null || paymentProofUrl.isEmpty) {
         setState(() => _isSubmitting = false);
         if (mounted) {
